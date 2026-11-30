@@ -18,11 +18,20 @@ macOS DHCP server gave it. Host folders are shared with virtio-fs.
 
 ## Install
 
-From a checkout:
+```bash
+vagrant plugin install vagrant-vz
+```
+
+From a checkout, build the gem and install that instead:
 
 ```bash
-gem build vagrant-vz.gemspec
-vagrant plugin install ./vagrant-vz-0.1.0.gem
+make install
+```
+
+Then check that this Mac is ready:
+
+```bash
+scripts/doctor
 ```
 
 ## Usage
@@ -128,14 +137,81 @@ Everything about a machine lives in `.vagrant/machines/<name>/vz/`:
 vfkit's REST API socket, used to query and stop the VM, is in the per-user
 temp directory because unix socket paths are limited to 104 bytes.
 
-## Development
+## Troubleshooting
+
+Start with the doctor:
 
 ```bash
-ruby -Ilib -Itest -e 'Dir["test/*_test.rb"].each { |f| require_relative f }'
+scripts/doctor
 ```
+
+It checks everything the provider needs and changes nothing. It prints ✓, ⚠ or ✗ for
+each item, then a **To fix** list with the commands to run, and exits 1 if anything
+failed; warnings don't fail it. `NO_COLOR=1` turns off colour, and `VFKIT=/path/to/vfkit`
+checks a vfkit other than the one on `PATH`.
+
+| Section | Checks |
+| --- | --- |
+| Platform | macOS 13 or later, hardware virtualization |
+| vfkit | Installed, and signed with the virtualization entitlement |
+| Vagrant and the plugin | Vagrant 2.3 or later; `vagrant-vz` installed, and whether it matches the checkout's version |
+| Tools the provider uses | `qemu-img`; the macOS `nc`, `arp`, `ssh` and `cp`; the DHCP lease file |
+| Boxes | Downloaded `vz` and `libvirt` boxes for this Mac's architecture |
+| Running VMs | Each vfkit process the provider started, and its project; flags VMs Vagrant isn't tracking, or whose project folder is gone, with the `kill` command to stop them |
+
+When a VM fails to start, look at `vfkit.log` and `console.log` in its machine folder
+(see [Machine files](#machine-files)).
+
+## Development
+
+| Make | mise | What it does |
+| --- | --- | --- |
+| `make test` | `mise run test` | Run the unit tests |
+| `make build` | `mise run build` | Build `pkg/vagrant-vz-<version>.gem` |
+| `make install` | `mise run install` | Build the gem and install it into Vagrant |
+| `make uninstall` | `mise run uninstall` | Remove the plugin from Vagrant |
+| `make doctor` | `mise run doctor` | Run `scripts/doctor` |
+| `make clean` | `mise run clean` | Delete `pkg/` |
+
+`mise run deps` installs Vagrant, vfkit and QEMU if they're missing, and
+`mise run versions` prints the versions in use.
 
 The unit tests cover the parts that do not need Vagrant: DHCP lease parsing,
 disk format detection and conversion, and the vfkit command line.
+
+## Releasing
+
+The version lives in `lib/vagrant-vz/version.rb`. To release:
+
+1. Bump `VERSION`, commit, and push.
+2. Check that the release can go ahead:
+
+   ```bash
+   make check-release
+   ```
+
+   It fails if there are uncommitted, untracked or unpushed changes, if the tag already
+   exists, or if the version is already on RubyGems.
+
+3. Release:
+
+   ```bash
+   make release
+   ```
+
+   This runs `check-release` and `test`, then:
+
+   | Make | What it does |
+   | --- | --- |
+   | `make publish` | `gem push` to RubyGems; asks for your MFA code |
+   | `make tag` | Creates the annotated `v<version>` tag and pushes it |
+   | `make github-release` | Creates the GitHub release with the gem attached and generated notes |
+
+   Each step can also be run on its own, or with `mise run`.
+
+Publishing needs a RubyGems API key with the **Push rubygem** scope in
+`~/.gem/credentials`, and `gh` signed in to GitHub. A pushed version can't be replaced,
+only yanked, so a fix needs a new version.
 
 ## License
 
