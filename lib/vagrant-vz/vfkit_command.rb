@@ -1,0 +1,70 @@
+# frozen_string_literal: true
+
+require "digest"
+
+module VagrantPlugins
+  module VZ
+    # Builds the vfkit command line. Kept free of Vagrant so it can be tested
+    # on its own.
+    module VfkitCommand
+      module_function
+
+      # Virtualization.framework limits virtio-fs tags to 36 bytes, so tags
+      # are derived from a hash of the synced folder id.
+      def mount_tag(folder_id)
+        "vagrant-#{Digest::SHA1.hexdigest(folder_id.to_s)[0, 16]}"
+      end
+
+      # opts:
+      #   :vfkit, :cpus, :memory, :efi_store, :disks, :mac, :rest_socket,
+      #   :console_log, :shares ([{tag:, path:}]), :rosetta (tag or nil),
+      #   :gui (bool), :extra_args
+      def build(opts)
+        efi_store = opts.fetch(:efi_store).to_s
+        args = [
+          opts.fetch(:vfkit),
+          "--cpus", opts.fetch(:cpus).to_s,
+          "--memory", opts.fetch(:memory).to_s,
+          "--bootloader", "efi,variable-store=#{safe(efi_store)}#{",create" unless File.exist?(efi_store)}",
+          "--restful-uri", "unix://#{opts.fetch(:rest_socket)}"
+        ]
+
+        Array(opts.fetch(:disks)).each do |disk|
+          args += ["--device", "virtio-blk,path=#{safe(disk)}"]
+        end
+
+        args += ["--device", "virtio-net,nat,mac=#{opts.fetch(:mac)}"]
+        args += ["--device", "virtio-rng"]
+        if opts[:console_log]
+          args += ["--device", "virtio-serial,logFilePath=#{safe(opts[:console_log])}"]
+        end
+
+        Array(opts[:shares]).each do |share|
+          args += ["--device", "virtio-fs,sharedDir=#{safe(share[:path])},mountTag=#{share[:tag]}"]
+        end
+
+        args += ["--device", "rosetta,mountTag=#{opts[:rosetta]}"] if opts[:rosetta]
+
+        if opts[:gui]
+          args += [
+            "--gui",
+            "--device", "virtio-gpu,width=1280,height=800",
+            "--device", "virtio-input,keyboard",
+            "--device", "virtio-input,pointing"
+          ]
+        end
+
+        args + Array(opts[:extra_args])
+      end
+
+      # vfkit separates device options with commas, so a path containing one
+      # cannot be expressed.
+      def safe(path)
+        path = path.to_s
+        raise ArgumentError, "vfkit cannot use paths containing a comma: #{path}" if path.include?(",")
+
+        path
+      end
+    end
+  end
+end
