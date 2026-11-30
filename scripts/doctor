@@ -73,8 +73,14 @@ version_ge() {
   return 0
 }
 
-HOST_ARCH=$(uname -m)
-readonly HOST_ARCH
+# Vagrant names box architectures arm64 and amd64. `uname -m` says
+# x86_64 in a shell running under Rosetta, so ask the kernel instead.
+if [[ $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then
+  HOST_ARCH=arm64 HOST_KIND="Apple Silicon"
+else
+  HOST_ARCH=amd64 HOST_KIND=Intel
+fi
+readonly HOST_ARCH HOST_KIND
 
 # ---------------------------------------------------------------------
 # Checks
@@ -90,7 +96,7 @@ check_platform() {
 
   VERSION=$(sw_vers -productVersion)
   if version_ge "$VERSION" "$MIN_MACOS"; then
-    ok "macOS $VERSION ($HOST_ARCH)"
+    ok "macOS $VERSION, $HOST_KIND ($HOST_ARCH boxes)"
   else
     fail "macOS $VERSION is too old: booting Linux with EFI on Apple's" \
       "Virtualization framework needs macOS $MIN_MACOS or later"

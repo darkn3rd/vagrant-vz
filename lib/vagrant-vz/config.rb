@@ -67,11 +67,22 @@ module VagrantPlugins
         if @rosetta && !(@rosetta.is_a?(String) && !@rosetta.empty?)
           errors << "vz.rosetta must be true, false or a mount tag string"
         end
+        if @rosetta && !apple_silicon?
+          errors << "vz.rosetta needs an Apple Silicon Mac; this one is Intel"
+        end
 
         { "VZ Provider" => errors }
       end
 
       private
+
+      # Asks the kernel, since Ruby's own architecture can be x86_64 under
+      # Rosetta on Apple Silicon.
+      def apple_silicon?
+        IO.popen(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], err: File::NULL, &:read).strip == "1"
+      rescue SystemCallError
+        false
+      end
 
       def positive_int?(value)
         value.is_a?(Integer) && value.positive?
