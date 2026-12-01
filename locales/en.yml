@@ -56,9 +56,20 @@ en:
         or set `vz.qemu_img_path` in your Vagrantfile.
       box_disk_not_found: |-
         No disk image was found in the box at %{path}.
+      box_arch_mismatch: |-
+        The box '%{box}' is built for %{box_arch}, but this Mac runs %{host_arch}
+        guests, and a disk for the other architecture can't boot here. Use a
+        box built for %{host_arch}.
+      machine_disk_missing: |-
+        The machine's boot disk %{path} is missing, so there is nothing
+        for vfkit to boot. Run `vagrant destroy` and `vagrant up` to import
+        the box again.
       disk_import_failed: |-
         Importing the box disk failed: %{message}
       ip_not_found: |-
         No address for the VM (MAC %{mac}) accepted SSH connections within
         %{timeout}s. Check that the guest runs DHCP on its network interface
         and that sshd is enabled. The serial console output is in %{console}.
+        If the console shows a login prompt, macOS Local Network privacy may be
+        blocking this terminal app: allow it under System Settings, Privacy &
+        Security, Local Network, then restart it.

@@ -7,6 +7,10 @@ module VagrantPlugins
     # Builds the vfkit command line. Kept free of Vagrant so it can be tested
     # on its own.
     module VfkitCommand
+      # Without a disk vfkit still "boots": it drops into the EFI shell and
+      # exits a second later with nothing in its log to explain why.
+      class NoBootDisk < ArgumentError; end
+
       module_function
 
       # Virtualization.framework limits virtio-fs tags to 36 bytes, so tags
@@ -20,6 +24,8 @@ module VagrantPlugins
       #   :console_log, :shares ([{tag:, path:}]), :rosetta (tag or nil),
       #   :gui (bool), :extra_args
       def build(opts)
+        raise NoBootDisk, "no disks to boot from" if Array(opts.fetch(:disks)).empty?
+
         efi_store = opts.fetch(:efi_store).to_s
         args = [
           opts.fetch(:vfkit),

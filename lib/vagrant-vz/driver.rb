@@ -44,8 +44,9 @@ module VagrantPlugins
 
       # macOS Local Network privacy stops non-Apple binaries, Vagrant's own
       # Ruby included, from connecting to guests on the vmnet bridge
-      # (EHOSTUNREACH). Apple's nc is exempt, so it carries SSH connections
-      # and the reachability probes.
+      # (EHOSTUNREACH), so Apple's nc carries SSH connections and the
+      # reachability probes. The terminal app that launched Vagrant can need
+      # the same permission: nc fails too when it lacks it.
       NC = "/usr/bin/nc"
       SSH_PROXY_COMMAND = "#{NC} %h %p"
 
@@ -165,6 +166,8 @@ module VagrantPlugins
 
         wait_until_started(pid)
         pid
+      rescue VfkitCommand::NoBootDisk
+        raise Errors::MachineDiskMissing, path: disk_path(0).to_s
       rescue Errno::ENOENT
         raise Errors::VfkitNotFound, path: config.vfkit_path
       end

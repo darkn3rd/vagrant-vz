@@ -4,6 +4,7 @@ require "fileutils"
 require "securerandom"
 
 require_relative "../disk_image"
+require_relative "../host_arch"
 
 module VagrantPlugins
   module VZ
@@ -20,6 +21,14 @@ module VagrantPlugins
           config  = machine.provider_config
           driver  = machine.provider.driver
           box     = machine.box
+
+          # Checked before anything is copied: a disk for the other
+          # architecture imports fine and then just won't boot.
+          declared = box.metadata && box.metadata["architecture"]
+          if HostArch.mismatch?(declared)
+            raise Errors::BoxArchMismatch, box: box.name, box_arch: HostArch.normalize(declared),
+                                           host_arch: HostArch.host
+          end
 
           sources = DiskImage.box_disks(box.directory, box.metadata)
           raise Errors::BoxDiskNotFound, path: box.directory.to_s if sources.empty?

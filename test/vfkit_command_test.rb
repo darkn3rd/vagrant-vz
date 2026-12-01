@@ -26,6 +26,10 @@ class VfkitCommandTest < Minitest::Test
     refute_includes args, "--gui"
   end
 
+  def test_no_disks_is_an_error
+    assert_raises(Cmd::NoBootDisk) { Cmd.build(base.merge(disks: [])) }
+  end
+
   def test_existing_efi_store_is_not_recreated
     args = Cmd.build(base.merge(efi_store: __FILE__))
     assert_includes args, "efi,variable-store=#{__FILE__}"

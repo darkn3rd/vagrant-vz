@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "host_arch"
+
 module VagrantPlugins
   module VZ
     class Config < Vagrant.plugin("2", :config)
@@ -76,13 +78,7 @@ module VagrantPlugins
 
       private
 
-      # Asks the kernel, since Ruby's own architecture can be x86_64 under
-      # Rosetta on Apple Silicon.
-      def apple_silicon?
-        IO.popen(["/usr/sbin/sysctl", "-n", "hw.optional.arm64"], err: File::NULL, &:read).strip == "1"
-      rescue SystemCallError
-        false
-      end
+      def apple_silicon? = HostArch.apple_silicon?
 
       def positive_int?(value)
         value.is_a?(Integer) && value.positive?

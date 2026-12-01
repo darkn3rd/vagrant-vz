@@ -27,6 +27,14 @@ module VagrantPlugins
         error_key(:box_disk_not_found)
       end
 
+      class BoxArchMismatch < VZError
+        error_key(:box_arch_mismatch)
+      end
+
+      class MachineDiskMissing < VZError
+        error_key(:machine_disk_missing)
+      end
+
       class DiskImportFailed < VZError
         error_key(:disk_import_failed)
       end
