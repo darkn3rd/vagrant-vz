@@ -182,9 +182,10 @@ check_tools() {
     fix "brew install qemu"
   fi
 
-  # Apple's nc carries SSH: macOS Local Network privacy lets it reach
-  # the VM's network, which Vagrant's own Ruby can't. arp finds guests
-  # whose DHCP lease isn't filed under their MAC.
+  # Apple's nc carries SSH, because macOS Local Network privacy stops
+  # Vagrant's own Ruby from reaching the VM's network. The terminal app
+  # needs that permission too, and this script can't check it. arp finds
+  # guests whose DHCP lease isn't filed under their MAC.
   local CMD
   for CMD in /usr/bin/nc /usr/sbin/arp /usr/bin/ssh /bin/cp; do
     if [[ -x $CMD ]]; then

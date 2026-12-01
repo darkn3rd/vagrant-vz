@@ -16,6 +16,9 @@ macOS DHCP server gave it. Host folders are shared with virtio-fs.
 - qemu-img, only to use boxes whose disks are not raw (for example `libvirt`
   boxes): `brew install qemu`
 
+Both Apple Silicon and Intel Macs are supported. A box must match the Mac's
+architecture (arm64 or amd64), and `vz.rosetta` is rejected on Intel.
+
 ## Install
 
 ```bash
@@ -69,6 +72,11 @@ The provider accepts two box formats, preferring the first:
   The guest must be able to boot with EFI and bring up DHCP on a virtio-net
   interface, which most cloud-image based boxes do.
 
+A box has to be built for this Mac's architecture, because Virtualization.framework
+only runs guests of the host's own. If a box's `metadata.json` names the other
+one (`arm64` on an Intel Mac, or `amd64` on Apple Silicon), `vagrant up` stops
+with an error before it imports anything.
+
 Raw disks are copied with an APFS clone (`cp -c`), and converted disks are
 written sparse, so a new machine takes almost no extra space until the guest
 writes to it.
@@ -103,8 +111,15 @@ MAC.) Services in the guest can be used directly at `<guest-ip>:<port>`.
 
 macOS Local Network privacy blocks connections to the guest from programs that
 are not Apple-signed, and that includes Vagrant's bundled Ruby. To get around
-this, SSH connections go through `/usr/bin/nc` as a proxy command, which is
-exempt. Setting `config.ssh.proxy_command` overrides it.
+this, SSH connections go through `/usr/bin/nc` as a proxy command. Setting
+`config.ssh.proxy_command` overrides it.
+
+The terminal app you run Vagrant from can need permission too. If `vagrant up`
+boots the VM and then fails with "No address for the VM ... accepted SSH
+connections", and `nc -vz <guest-ip> 22` in that same terminal says "No route
+to host", allow the app under System Settings, Privacy & Security, Local
+Network, then quit and reopen it. On an Intel Mac running macOS 26.6.2, `nc`
+itself failed this way from iTerm2.
 
 Not supported yet: `forwarded_port`, `private_network` and `public_network`.
 
@@ -167,6 +182,8 @@ When a VM fails to start, look at `vfkit.log` and `console.log` in its machine f
 | Make | mise | What it does |
 | --- | --- | --- |
 | `make test` | `mise run test` | Run the unit tests |
+| `make smoke-libvirt` | `mise run smoke-libvirt` | Boot a libvirt box with the installed plugin |
+| `make smoke-raw` | `mise run smoke-raw` | Boot a native `vz` box with the installed plugin |
 | `make build` | `mise run build` | Build `pkg/vagrant-vz-<version>.gem` |
 | `make install` | `mise run install` | Build the gem and install it into Vagrant |
 | `make uninstall` | `mise run uninstall` | Remove the plugin from Vagrant |
@@ -178,6 +195,18 @@ When a VM fails to start, look at `vfkit.log` and `console.log` in its machine f
 
 The unit tests cover the parts that do not need Vagrant: DHCP lease parsing,
 disk format detection and conversion, and the vfkit command line.
+
+The two smoke tests boot a real VM, one for each way the plugin imports a
+disk. `make smoke-libvirt` boots a libvirt-format box, whose qcow2 disk is
+converted to raw. `make smoke-raw` builds a native `vz` box from that same
+disk and boots it, which clones the raw disk. Each one checks SSH, the guest's
+architecture, that a file written to the virtiofs share appears on the host,
+and that halt, a second boot and destroy work and leave no vfkit process
+behind. They test the installed plugin, so run `make install` first, and run
+them from a terminal app that is allowed under Local Network in System Settings
+(see [Networking](#networking)). They use `hako/ubuntu-26.04`
+unless you set `BOX` and `BOX_URL` to another libvirt box with a build for
+your Mac's architecture.
 
 ## Releasing
 
