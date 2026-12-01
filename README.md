@@ -229,8 +229,9 @@ The version lives in `lib/vagrant-vz/version.rb`. To release:
    make check-release
    ```
 
-   It fails if there are uncommitted, untracked or unpushed changes, if the tag already
-   exists, or if the version is already on RubyGems.
+   It fails if there are uncommitted, untracked or unpushed changes, if the branch has no
+   upstream, if the tag already exists, or if the version is already on RubyGems. It
+   warns, without failing, when you're not on `main`.
 
 3. Release:
 

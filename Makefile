@@ -59,17 +59,7 @@ clean:
 # not be on RubyGems or tagged yet: a pushed gem version can't be
 # replaced, only yanked.
 check-release:
-	@test -n "$(VERSION)" || { echo "no VERSION in lib/vagrant-vz/version.rb"; exit 1; }
-	@test -z "$$(git status --porcelain)" || { echo "uncommitted or untracked files; commit them first"; exit 1; }
-	@git fetch --quiet origin
-	@test -z "$$(git log --oneline @{upstream}..HEAD 2>/dev/null)" || \
-		{ echo "unpushed commits; push them first"; exit 1; }
-	@! git rev-parse --quiet --verify "refs/tags/$(TAG)" >/dev/null || \
-		{ echo "tag $(TAG) already exists; bump the version"; exit 1; }
-	@code=$$(curl -s -o /dev/null -w '%{http_code}' \
-		https://rubygems.org/api/v2/rubygems/$(NAME)/versions/$(VERSION).json); \
-		test "$$code" = 404 || { echo "$(NAME) $(VERSION) is already on RubyGems; bump the version"; exit 1; }
-	@echo "$(NAME) $(VERSION) can be released from $$(git branch --show-current) at $$(git rev-parse --short HEAD)"
+	@scripts/check-release $(NAME) "$(VERSION)" $(TAG)
 
 # gem push asks for an MFA code from your authenticator app
 publish: $(GEM)
