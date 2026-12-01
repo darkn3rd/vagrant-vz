@@ -24,6 +24,14 @@ printf "%-24s%s\n" \
 description = "Run the unit tests"
 run = "make test"
 
+[tasks.smoke-libvirt]
+description = "Boot a libvirt box (qcow2 disk) with the installed plugin"
+run = "make smoke-libvirt"
+
+[tasks.smoke-raw]
+description = "Boot a native vz box (raw disk) with the installed plugin"
+run = "make smoke-raw"
+
 [tasks.build]
 description = "Build the gem into pkg/"
 run = "make build"

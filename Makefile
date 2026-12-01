@@ -4,11 +4,13 @@ TAG := v$(VERSION)
 GEM := pkg/$(NAME)-$(VERSION).gem
 SOURCES := $(NAME).gemspec README.md LICENSE $(shell find lib locales -type f)
 
-.PHONY: help version test build install uninstall doctor clean \
+.PHONY: help version test smoke-libvirt smoke-raw build install uninstall doctor clean \
 	check-release publish tag github-release release
 
 help:
 	@echo "make test            run the unit tests"
+	@echo "make smoke-libvirt   boot a libvirt box (qcow2 disk) with the installed plugin"
+	@echo "make smoke-raw       boot a native vz box (raw disk) with the installed plugin"
 	@echo "make build           build $(GEM)"
 	@echo "make install         build, then install it into Vagrant"
 	@echo "make uninstall       remove the plugin from Vagrant"
@@ -25,6 +27,15 @@ version:
 
 test:
 	ruby -Ilib -Itest -e 'Dir["test/*_test.rb"].each { |f| require_relative f }'
+
+# These boot real VMs with the plugin that is installed, so run `make install`
+# first, and run them from a terminal app allowed under Local Network in
+# System Settings (see scripts/smoke).
+smoke-libvirt:
+	@scripts/smoke libvirt
+
+smoke-raw:
+	@scripts/smoke raw
 
 build: $(GEM)
 

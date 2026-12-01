@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+#
+# smoke - boot a real VM with the installed vagrant-vz plugin
+#
+# Two paths, because the plugin imports a box's disk differently:
+#
+#   scripts/smoke libvirt   a libvirt-format box: its qcow2 disk is
+#                           converted to raw with qemu-img
+#   scripts/smoke raw       a native vz box: its raw disk is cloned. The box
+#                           is built from the libvirt one, so run libvirt
+#                           first or let this download it
+#
+# Each path boots a throwaway machine, then checks that SSH works, that the
+# guest architecture matches this Mac, that a file the guest writes to the
+# virtiofs share shows up on the host, and that halt, a second boot and
+# destroy work and leave no vfkit process behind.
+#
+# Run it from a terminal app that is allowed under System Settings, Privacy &
+# Security, Local Network: without that, macOS blocks the connection to the
+# guest ("No route to host") and every check that needs it fails. It tests the
+# plugin that is installed (`make install` first), not the checkout.
+#
+#   BOX=owner/name BOX_URL=https://.../catalog.json scripts/smoke libvirt
+#   NO_COLOR=1 scripts/smoke raw
+#
+# Exit status is 1 if any check fails.
+
+set -uo pipefail
+
+# The libvirt box has to ship a build for this Mac's architecture.
+readonly BOX=${BOX:-hako/ubuntu-26.04}
+readonly BOX_URL=${BOX_URL:-https://darkn3rd.github.io/hako/ubuntu-26.04.json}
+readonly RAW_BOX=vagrant-vz-smoke/raw
+readonly VAGRANT_HOME=${VAGRANT_HOME:-$HOME/.vagrant.d}
+
+GREEN="" RED="" RESET=""
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
+  GREEN=$'\033[32m' RED=$'\033[31m' RESET=$'\033[0m'
+fi
+
+failures=0
+diagnosed=0
+ok() { printf '  %s✓%s %s\n' "$GREEN" "$RESET" "$1"; }
+bad() { printf '  %s✗%s %s\n' "$RED" "$RESET" "$1"; failures=$((failures + 1)); }
+die() { printf '%s\n' "$1" >&2; exit 1; }
+
+usage() {
+  awk 'NR >= 3 && /^#/ { sub(/^# ?/, ""); print; next } NR >= 3 { exit }' "${BASH_SOURCE[0]}"
+  exit 2
+}
+
+# Vagrant names box architectures arm64 and amd64. `uname -m` says x86_64
+# in a shell running under Rosetta, so ask the kernel instead.
+if [[ $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then
+  readonly ARCH=arm64 GUEST_UNAME=aarch64
+else
+  readonly ARCH=amd64 GUEST_UNAME=x86_64
+fi
+
+# --- boxes -------------------------------------------------------------------
+
+box_dir() { echo "$VAGRANT_HOME/boxes/${1//\//-VAGRANTSLASH-}"; }
+
+# Add the libvirt box for this Mac if it isn't there yet
+ensure_libvirt_box() {
+  if vagrant box list | grep -q "^$BOX .*(libvirt, .*$ARCH)"; then
+    return
+  fi
+  echo "Downloading $BOX ($ARCH, libvirt)"
+  vagrant box add "$BOX" "$BOX_URL" --provider libvirt --architecture "$ARCH" ||
+    die "could not add $BOX; set BOX and BOX_URL to a libvirt box with an $ARCH build"
+}
+
+# The directory of the newest downloaded libvirt box for this Mac
+libvirt_box_path() {
+  local dir meta
+  for meta in $(find "$(box_dir "$BOX")" -name metadata.json -path "*/libvirt/*" 2>/dev/null |
+    sort -r); do
+    dir=$(dirname "$meta")
+    # Boxes with no recorded architecture are not a match
+    grep -q "\"architecture\": *\"$ARCH\"" "$meta" && { echo "$dir"; return; }
+  done
+}
+
+# Build a native vz box from the libvirt box's disk: a raw image plus
+# metadata.json, placed straight into Vagrant's box store. Packing a
+# tarball would read the whole sparse disk for nothing.
+build_raw_box() {
+  local src disk dest
+  src=$(libvirt_box_path)
+  [[ -n $src ]] || die "no downloaded libvirt box of $BOX for $ARCH"
+  disk=$(sed -n 's/.*"path": *"\([^"]*\)".*/\1/p' "$src/metadata.json" | head -1)
+  dest=$(box_dir "$RAW_BOX")/0/$ARCH/vz
+  echo "Converting $src/$disk to a raw box"
+  mkdir -p "$dest" || die "cannot create $dest"
+  qemu-img convert -O raw "$src/${disk:-box_0.img}" "$dest/box.img" ||
+    die "qemu-img convert failed"
+  printf '{\n  "provider": "vz",\n  "architecture": "%s"\n}\n' "$ARCH" >"$dest/metadata.json"
+}
+
+# --- the machine -------------------------------------------------------------
+
+write_vagrantfile() {
+  local box=$1 url=$2
+  {
+    echo 'Vagrant.configure("2") do |config|'
+    echo "  config.vm.box = \"$box\""
+    [[ -n $url ]] && echo "  config.vm.box_url = \"$url\""
+    echo '  config.vm.synced_folder ".", "/vagrant", disabled: true'
+    echo '  config.vm.synced_folder ".", "/workspace", type: "virtiofs"'
+    echo '  config.vm.provider :vz do |vz|'
+    echo '    vz.cpus = 2'
+    echo '    vz.memory = 2048'
+    echo '  end'
+    echo 'end'
+  } >Vagrantfile
+}
+
+check() { # check "what" command...
+  local what=$1
+  shift
+  if "$@" >>"$LOG" 2>&1; then ok "$what"; else bad "$what (see $LOG)"; fi
+}
+
+guest_arch() { [[ $(vagrant ssh -c 'uname -m' 2>>"$LOG" | tr -d '\r\n') == "$GUEST_UNAME" ]]; }
+shared_folder_writes_back() {
+  vagrant ssh -c 'touch /workspace/from-guest' && [[ -e from-guest ]]
+}
+# The work directory's random name appears in every path vfkit is given,
+# whether macOS spells the temp dir /var or /private/var
+no_vfkit_left() { ! pgrep -f "vfkit .*$(basename "$WORK")" >/dev/null; }
+
+# What explains a failed run: whether vfkit is alive, what the guest printed
+# on its console, and whether this terminal can reach the guest at all. A
+# "No route to host" here means macOS Local Network privacy is blocking the
+# terminal app. `vagrant destroy` deletes the machine's logs, so this runs at
+# the first failure, while the machine still exists.
+save_diagnostics() {
+  local vz=$WORK/.vagrant/machines/default/vz ip
+  diagnosed=1
+  {
+    echo
+    echo "=== Diagnostics ==="
+    echo "-- vfkit processes"
+    pgrep -fl vfkit | cut -c1-120
+    echo "-- ARP entries on bridge100"
+    arp -an | grep bridge100
+    echo "-- SSH probe of each guest address"
+    for ip in $(arp -an | grep bridge100 | grep -v -e incomplete -e permanent |
+      sed -n 's/.*(\([0-9.]*\)).*/\1/p'); do
+      echo "$ip: $(nc -vz -G 3 "$ip" 22 2>&1)"
+    done
+    echo "-- vfkit.log (last 15 lines)"
+    tail -n 15 "$vz/vfkit.log"
+    echo "-- console.log (last 1500 bytes)"
+    tail -c 1500 "$vz/console.log"
+    echo
+  } >>"$LOG" 2>&1
+}
+
+cleanup() {
+  cd "$WORK" 2>/dev/null && vagrant destroy --force >>"$LOG" 2>&1
+  [[ $MODE == raw ]] && vagrant box remove "$RAW_BOX" --provider vz --all --force >>"$LOG" 2>&1
+  cd / && rm -rf "$WORK"
+  # Cleanup writes to the log too, so only now is it safe to drop on success
+  ((failures)) || rm -f "$LOG"
+}
+
+# --- main --------------------------------------------------------------------
+
+MODE=${1:-}
+[[ $MODE == libvirt || $MODE == raw ]] || usage
+for tool in vagrant vfkit qemu-img; do
+  command -v "$tool" >/dev/null || die "$tool not found; run scripts/doctor"
+done
+vagrant plugin list | grep -q '^vagrant-vz ' || die "vagrant-vz is not installed; run make install"
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/vagrant-vz-smoke.XXXXXX") || die "cannot make a work directory"
+# Outside $WORK, which is deleted on exit, so a failed run leaves its log
+LOG=${TMPDIR:-/tmp}/vagrant-vz-smoke-$MODE.log
+: >"$LOG"
+trap cleanup EXIT
+cd "$WORK" || exit 1
+
+printf 'Smoke test: %s box on %s (vagrant-vz %s)\n' "$MODE" "$ARCH" \
+  "$(vagrant plugin list | sed -n 's/^vagrant-vz (\([^,)]*\).*/\1/p')"
+
+ensure_libvirt_box
+if [[ $MODE == libvirt ]]; then
+  write_vagrantfile "$BOX" "$BOX_URL"
+else
+  build_raw_box
+  write_vagrantfile "$RAW_BOX" ""
+fi
+
+echo
+echo "=== Boot ==="
+check "vagrant up" vagrant up --provider=vz --no-provision
+if [[ $MODE == libvirt ]]; then
+  grep -q "(qcow2) -> raw" "$LOG" && ok "qcow2 disk converted to raw" || bad "no qcow2 conversion in the log"
+else
+  grep -q "(raw) -> raw" "$LOG" && ok "raw disk cloned" || bad "no raw clone in the log"
+fi
+check "guest architecture is $GUEST_UNAME" guest_arch
+check "virtiofs share writes back to the host" shared_folder_writes_back
+((failures)) && save_diagnostics
+
+echo
+echo "=== Lifecycle ==="
+check "vagrant halt" vagrant halt
+check "second vagrant up" vagrant up --provider=vz --no-provision
+check "SSH after the second boot" vagrant ssh -c true
+((failures && !diagnosed)) && save_diagnostics
+check "vagrant destroy" vagrant destroy --force
+check "no vfkit process left" no_vfkit_left
+
+echo
+if ((failures)); then
+  printf '%s%d check(s) failed%s; the log is at %s\n' "$RED" "$failures" "$RESET" "$LOG"
+  if grep -q "No route to host" "$LOG"; then
+    echo "The guest booted but this terminal can't reach it: allow the terminal app under"
+    echo "System Settings, Privacy & Security, Local Network, then restart it."
+  fi
+  exit 1
+fi
+printf '%sAll checks passed%s\n' "$GREEN" "$RESET"
