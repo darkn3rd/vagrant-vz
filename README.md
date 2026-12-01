@@ -19,6 +19,16 @@ macOS DHCP server gave it. Host folders are shared with virtio-fs.
 Both Apple Silicon and Intel Macs are supported. A box must match the Mac's
 architecture (arm64 or amd64), and `vz.rosetta` is rejected on Intel.
 
+Tested on:
+
+| Mac | macOS | vfkit | Vagrant | vagrant-vz | What was run |
+| --- | --- | --- | --- | --- | --- |
+| Intel | 26.6.2 | 0.6.4 | 2.4.9 | 0.1.1 | `make smoke-libvirt` and `make smoke-raw` pass with the amd64 `hako/ubuntu-26.04` box |
+| Apple Silicon | not recorded | not recorded | not recorded | earlier versions | where the provider was developed; 0.1.1 has not been run there yet |
+
+macOS 13 is the documented minimum, but only the versions in this table have been
+run. Add a row when you test another Mac.
+
 ## Install
 
 ```bash
