@@ -1,0 +1,88 @@
+# frozen_string_literal: true
+
+require_relative "host_arch"
+
+module VagrantPlugins
+  module VZ
+    class Config < Vagrant.plugin("2", :config)
+      # Number of virtual CPUs.
+      attr_accessor :cpus
+      # Memory in MiB.
+      attr_accessor :memory
+      # Grow the boot disk to this many GiB before boot (never shrinks).
+      attr_accessor :disk_size
+      # Open a vfkit window with a virtio-gpu display, keyboard and pointer.
+      attr_accessor :gui
+      # Expose Rosetta to the guest under this mount tag (Apple Silicon only).
+      attr_accessor :rosetta
+      # Fixed MAC address for the NAT interface; generated when nil.
+      attr_accessor :mac_address
+      # Path or name of the vfkit binary.
+      attr_accessor :vfkit_path
+      # Path or name of qemu-img, used to convert non-raw box disks.
+      attr_accessor :qemu_img_path
+      # Seconds to wait for the guest to get an address and accept SSH.
+      attr_accessor :ip_timeout
+      # Extra arguments appended verbatim to the vfkit command line.
+      attr_accessor :extra_args
+
+      def initialize
+        @cpus          = UNSET_VALUE
+        @memory        = UNSET_VALUE
+        @disk_size     = UNSET_VALUE
+        @gui           = UNSET_VALUE
+        @rosetta       = UNSET_VALUE
+        @mac_address   = UNSET_VALUE
+        @vfkit_path    = UNSET_VALUE
+        @qemu_img_path = UNSET_VALUE
+        @ip_timeout    = UNSET_VALUE
+        @extra_args    = UNSET_VALUE
+      end
+
+      def finalize!
+        @cpus          = 2 if @cpus == UNSET_VALUE
+        @memory        = 2048 if @memory == UNSET_VALUE
+        @disk_size     = nil if @disk_size == UNSET_VALUE
+        @gui           = false if @gui == UNSET_VALUE
+        @rosetta       = false if @rosetta == UNSET_VALUE
+        @rosetta       = "rosetta" if @rosetta == true
+        @mac_address   = nil if @mac_address == UNSET_VALUE
+        @vfkit_path    = "vfkit" if @vfkit_path == UNSET_VALUE
+        @qemu_img_path = "qemu-img" if @qemu_img_path == UNSET_VALUE
+        @ip_timeout    = 180 if @ip_timeout == UNSET_VALUE
+        @extra_args    = [] if @extra_args == UNSET_VALUE
+        @extra_args    = Array(@extra_args).map(&:to_s)
+      end
+
+      def validate(_machine)
+        errors = _detected_errors
+
+        errors << "vz.cpus must be a positive integer" unless positive_int?(@cpus)
+        errors << "vz.memory must be an integer number of MiB, at least 256" \
+          unless @memory.is_a?(Integer) && @memory >= 256
+        errors << "vz.disk_size must be a positive integer number of GiB" \
+          unless @disk_size.nil? || positive_int?(@disk_size)
+        errors << "vz.ip_timeout must be a positive integer" unless positive_int?(@ip_timeout)
+        if @mac_address && @mac_address !~ /\A\h{2}(:\h{2}){5}\z/
+          errors << "vz.mac_address must look like 52:54:00:12:34:56"
+        end
+        if @rosetta && !(@rosetta.is_a?(String) && !@rosetta.empty?)
+          errors << "vz.rosetta must be true, false or a mount tag string"
+        end
+        if @rosetta && !apple_silicon?
+          errors << "vz.rosetta needs an Apple Silicon Mac; this one is Intel"
+        end
+
+        { "VZ Provider" => errors }
+      end
+
+      private
+
+      def apple_silicon? = HostArch.apple_silicon?
+
+      def positive_int?(value)
+        value.is_a?(Integer) && value.positive?
+      end
+    end
+  end
+end

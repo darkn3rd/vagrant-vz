@@ -1,0 +1,75 @@
+en:
+  vagrant_vz:
+    already_running: "The machine is already running."
+    already_stopped: "The machine is already stopped."
+    not_created: "The machine is not created. Run `vagrant up` first."
+    not_running: "The machine is not running. Run `vagrant up` to start it."
+    will_not_destroy: "The machine will not be destroyed, since the confirmation was declined."
+    importing: "Importing box '%{name}' (%{provider} format)..."
+    importing_disk: "%{src} (%{disk_format}) -> raw"
+    disk_grown: "Boot disk grown to %{size} GiB."
+    disk_not_shrunk: "vz.disk_size (%{size} GiB) is smaller than the disk; disks are never shrunk."
+    booting: "Booting VM with vfkit (%{cpus} CPUs, %{memory} MiB)..."
+    waiting_for_ip: "Waiting for the VM to get an IP address and start SSH..."
+    ip_found: "IP address: %{ip}"
+    force_halting: "Stopping the VM..."
+    destroying: "Deleting the VM's disks and state..."
+    mounting_folders: "Mounting virtiofs shared folders..."
+
+    states:
+      short_not_created: "not created"
+      long_not_created: |-
+        The machine has not been created. Run `vagrant up` to create it.
+      short_running: "running"
+      long_running: |-
+        The VM is running. Use `vagrant halt` to stop it.
+      short_stopped: "stopped"
+      long_stopped: |-
+        The VM is stopped. Run `vagrant up` to start it.
+      short_paused: "paused"
+      long_paused: |-
+        The VM is paused.
+      short_error: "error"
+      long_error: |-
+        Virtualization.framework reports an error state. See vfkit.log in the
+        machine's .vagrant directory.
+
+    errors:
+      unsupported_host: |-
+        The vz provider only runs on macOS hosts.
+      vfkit_not_found: |-
+        vfkit was not found (looked for '%{path}'). Install it with
+
+          brew install vfkit
+
+        or set `vz.vfkit_path` in your Vagrantfile.
+      vfkit_start_failed: |-
+        vfkit failed to start the VM. Last lines of vfkit.log:
+
+        %{log}
+      qemu_img_not_found: |-
+        The box disk is in %{disk_format} format and must be converted to raw, but
+        qemu-img was not found (looked for '%{path}'). Install it with
+
+          brew install qemu
+
+        or set `vz.qemu_img_path` in your Vagrantfile.
+      box_disk_not_found: |-
+        No disk image was found in the box at %{path}.
+      box_arch_mismatch: |-
+        The box '%{box}' is built for %{box_arch}, but this Mac runs %{host_arch}
+        guests, and a disk for the other architecture can't boot here. Use a
+        box built for %{host_arch}.
+      machine_disk_missing: |-
+        The machine's boot disk %{path} is missing, so there is nothing
+        for vfkit to boot. Run `vagrant destroy` and `vagrant up` to import
+        the box again.
+      disk_import_failed: |-
+        Importing the box disk failed: %{message}
+      ip_not_found: |-
+        No address for the VM (MAC %{mac}) accepted SSH connections within
+        %{timeout}s. Check that the guest runs DHCP on its network interface
+        and that sshd is enabled. The serial console output is in %{console}.
+        If the console shows a login prompt, macOS Local Network privacy may be
+        blocking this terminal app: allow it under System Settings, Privacy &
+        Security, Local Network, then restart it.

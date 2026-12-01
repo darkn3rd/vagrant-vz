@@ -1,0 +1,75 @@
+# mise has no Vagrant tool, so deps installs everything with Homebrew and Vagrant.
+# The other tasks run the Makefile.
+
+[tasks.deps]
+description = "Install Vagrant, vfkit and QEMU (for qemu-img) if they're missing"
+run = [
+  "command -v vagrant >/dev/null || brew install --cask vagrant",
+  "command -v vfkit >/dev/null || brew install vfkit",
+  "command -v qemu-img >/dev/null || brew install qemu",
+]
+
+[tasks.versions]
+description = "Print the macOS, Vagrant, vfkit, plugin and checkout versions"
+run = '''
+printf "%-24s%s\n" \
+  macOS: $(sw_vers --productVersion) \
+  Vagrant: $(vagrant --version | cut -d' ' -f2) \
+  vfkit: $(vfkit --version | sed 's/.*version: v*//') \
+  "vagrant-vz (installed):" "$(vagrant plugin list | sed -n 's/^vagrant-vz (\([^,)]*\).*/\1/p')" \
+  "vagrant-vz (checkout):" $(make --no-print-directory version)
+'''
+
+[tasks.test]
+description = "Run the unit tests"
+run = "make test"
+
+[tasks.smoke-libvirt]
+description = "Boot a libvirt box (qcow2 disk) with the installed plugin"
+run = "make smoke-libvirt"
+
+[tasks.smoke-raw]
+description = "Boot a native vz box (raw disk) with the installed plugin"
+run = "make smoke-raw"
+
+[tasks.build]
+description = "Build the gem into pkg/"
+run = "make build"
+
+[tasks.install]
+description = "Build the gem and install it into Vagrant"
+run = "make install"
+
+[tasks.uninstall]
+description = "Remove the plugin from Vagrant"
+run = "make uninstall"
+
+[tasks.doctor]
+description = "Check that this Mac can run the provider, and print fixes"
+run = "make doctor"
+
+[tasks.clean]
+description = "Delete pkg/"
+run = "make clean"
+
+[tasks.check-release]
+description = "Check that the current version can be released"
+run = "make check-release"
+
+[tasks.publish]
+description = "Push the gem to RubyGems (asks for an MFA code)"
+run = "make publish"
+raw = true
+
+[tasks.tag]
+description = "Create and push the version's git tag"
+run = "make tag"
+
+[tasks.github-release]
+description = "Create the version's GitHub release with the gem attached"
+run = "make github-release"
+
+[tasks.release]
+description = "check-release, test, publish, tag and github-release"
+run = "make release"
+raw = true

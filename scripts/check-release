@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+#
+# check-release - check that a version can be released
+#
+#   scripts/check-release NAME VERSION TAG
+#
+# A release must come from a clean, pushed tree, and its version must not be
+# on RubyGems or tagged yet: a pushed gem version can't be replaced, only
+# yanked. Run by `make check-release`, which passes the values from the
+# gemspec and version file. Changes nothing except fetching from origin.
+#
+# Exit status is 1 if the release can't go ahead.
+
+set -uo pipefail
+
+die() { printf '%s\n' "$1" >&2; exit 1; }
+
+(($# == 3)) || die "usage: scripts/check-release NAME VERSION TAG"
+readonly NAME=$1 VERSION=$2 TAG=$3
+
+[[ -n $VERSION ]] || die "no VERSION in lib/vagrant-vz/version.rb"
+
+[[ -z $(git status --porcelain) ]] || die "uncommitted or untracked files; commit them first"
+
+git fetch --quiet origin || die "could not fetch from origin"
+
+# Without an upstream there is nothing to compare against, and an empty
+# comparison would look like "nothing unpushed"
+git rev-parse --abbrev-ref '@{upstream}' >/dev/null 2>&1 ||
+  die "this branch has no upstream; push it first (git push -u origin HEAD)"
+[[ -z $(git log --oneline '@{upstream}..HEAD') ]] || die "unpushed commits; push them first"
+
+! git rev-parse --quiet --verify "refs/tags/$TAG" >/dev/null ||
+  die "tag $TAG already exists; bump the version"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' \
+  "https://rubygems.org/api/v2/rubygems/$NAME/versions/$VERSION.json")
+[[ $code == 404 ]] || die "$NAME $VERSION is already on RubyGems (HTTP $code); bump the version"
+
+branch=$(git branch --show-current)
+[[ $branch == main ]] || printf 'warning: releasing from %s, not main\n' "$branch" >&2
+echo "$NAME $VERSION can be released from $branch at $(git rev-parse --short HEAD)"

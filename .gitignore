@@ -1,0 +1,6 @@
+/pkg/
+/.bundle/
+/vendor/
+Gemfile.lock
+*.gem
+.vagrant/
