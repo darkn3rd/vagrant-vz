@@ -208,7 +208,10 @@ module VagrantPlugins
           pid
         end
 
+        # Cheap when gvproxy isn't running: no pid file, no ps.
         def stop
+          return cleanup_runtime_files unless pid_path.file?
+
           pid = running_pid
           if pid
             signal(pid, "TERM")

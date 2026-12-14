@@ -118,6 +118,12 @@ module VagrantPlugins
 
         pid = running_pid
         unless pid
+          # vfkit is gone: the guest powered itself off, `vagrant halt`
+          # shut it down gracefully, or it crashed. Its network helper has
+          # nothing left to serve. This runs on every state query, so the
+          # backend's stop only does real work when its helper's pid file
+          # is still there.
+          active_network.stop
           cleanup_runtime_files
           return :stopped
         end
