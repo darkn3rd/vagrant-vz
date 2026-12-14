@@ -10,6 +10,7 @@ require "digest"
 
 require_relative "dhcp_leases"
 require_relative "network"
+require_relative "unix_http"
 require_relative "vfkit_command"
 
 module VagrantPlugins
@@ -300,37 +301,9 @@ module VagrantPlugins
         nil
       end
 
-      # Minimal HTTP/1.1 over vfkit's unix socket.
+      # vfkit's REST API, over its unix socket.
       def rest_request(method, path, body = nil)
-        payload = body ? JSON.dump(body) : ""
-        response = Timeout.timeout(5) do
-          UNIXSocket.open(socket_path) do |sock|
-            sock.write("#{method} #{path} HTTP/1.1\r\nHost: localhost\r\n" \
-                       "Content-Type: application/json\r\nContent-Length: #{payload.bytesize}\r\n" \
-                       "Connection: close\r\n\r\n#{payload}")
-            sock.read
-          end
-        end
-
-        head, resp_body = response.split("\r\n\r\n", 2)
-        status = head.to_s[%r{\AHTTP/1\.\d (\d{3})}, 1].to_i
-        resp_body = dechunk(resp_body.to_s) if head =~ /^transfer-encoding:\s*chunked/i
-        raise "vfkit returned HTTP #{status}: #{resp_body}" unless (200..299).cover?(status)
-
-        resp_body
-      end
-
-      def dechunk(body)
-        out = +""
-        until body.empty?
-          size_line, body = body.split("\r\n", 2)
-          size = size_line.to_i(16)
-          break if size.zero? || body.nil?
-
-          out << body.byteslice(0, size)
-          body = body.byteslice(size + 2..) || ""
-        end
-        out
+        UnixHttp.request(socket_path, method, path, body)
       end
     end
   end

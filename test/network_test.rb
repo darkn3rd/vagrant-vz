@@ -39,12 +39,12 @@ class NetworkTest < Minitest::Test
       assert_includes device, ",mac=52:54:00:12:34:56"
       assert_operator net.vfkit_socket_path.bytesize, :<, 104
 
-      cmd = net.command(ssh_port: 2222)
+      cmd = net.command
       assert_equal "/opt/homebrew/bin/gvproxy", cmd.first
       assert_includes cmd, "-listen-vfkit"
       assert_includes cmd, "unixgram://#{net.vfkit_socket_path}"
-      assert_includes cmd, "-ssh-port"
-      assert_includes cmd, "2222"
+      # gvproxy's own SSH forward is off; SSH is forwarded through the API.
+      assert_includes cmd.each_cons(2).to_a, ["-ssh-port", "-1"]
     end
   end
 

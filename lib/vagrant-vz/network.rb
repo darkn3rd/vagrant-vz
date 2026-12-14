@@ -1,11 +1,13 @@
 # frozen_string_literal: true
 
 require "digest"
+require "json"
 require "fileutils"
 require "socket"
 require "tmpdir"
 
 require_relative "dhcp_leases"
+require_relative "unix_http"
 
 module VagrantPlugins
   module VZ
@@ -95,8 +97,16 @@ module VagrantPlugins
       end
 
       # User-space network stack powered by gvproxy (gvisor-tap-vsock).
-      # Attaches to vfkit over a unixgram socket and exposes guest SSH on a
-      # dynamically allocated localhost port.
+      # Attaches to vfkit over a unixgram socket. Guest SSH is reached on a
+      # localhost port that gvproxy forwards to the address its DHCP server
+      # leased to the machine's MAC.
+      #
+      # gvproxy's own -ssh-port forward only goes to 192.168.127.2, which
+      # its DHCP server reserves for MAC 5a:94:ef:e4:0c:ee (the one Podman
+      # uses), so a guest with any other MAC gets another address and that
+      # forward never connects. It is turned off with "-ssh-port -1", which
+      # also stops every gvproxy from listening on 127.0.0.1:2222. The SSH
+      # forward is set up through gvproxy's HTTP API instead.
       class Gvproxy < Base
         START_TIMEOUT = 10
         STOP_TIMEOUT  = 5
@@ -106,6 +116,8 @@ module VagrantPlugins
         def pid_path      = @driver.data_dir.join("gvproxy.pid")
         def log_path      = @driver.data_dir.join("gvproxy.log")
         def ssh_port_path = @driver.data_dir.join("gvproxy-ssh-port")
+        # Present once the SSH forward is set up in the running gvproxy.
+        def forwarded_path = @driver.data_dir.join("gvproxy-ssh-forwarded")
 
         def vfkit_socket_path
           short_socket("vfkit")
@@ -119,19 +131,19 @@ module VagrantPlugins
           "virtio-net,unixSocketPath=#{VfkitCommand.safe(vfkit_socket_path)},mac=#{mac}"
         end
 
-        def command(ssh_port:)
+        def command
           [
             @config.gvproxy_path,
             "-listen", "unix://#{api_socket_path}",
             "-listen-vfkit", "unixgram://#{vfkit_socket_path}",
-            "-ssh-port", ssh_port.to_s
+            "-ssh-port", "-1"
           ]
         end
 
         def start
           stop
           ssh_port = allocate_local_port
-          cmd = command(ssh_port: ssh_port)
+          cmd = command
 
           FileUtils.rm_f(vfkit_socket_path)
           FileUtils.rm_f(api_socket_path)
@@ -169,9 +181,9 @@ module VagrantPlugins
         end
 
         def discover_ip(port: 22)
-          _ = port
           local_port = current_ssh_port
           return nil unless local_port
+          return nil unless forward_ssh(local_port, port)
 
           return nil unless local_port_open?(local_port)
 
@@ -182,12 +194,37 @@ module VagrantPlugins
         def ssh_info(guest_port: 22)
           _ = guest_port
           local_port = current_ssh_port
-          return nil unless local_port
+          return nil unless local_port && forwarded_path.file?
 
           { host: "127.0.0.1", port: local_port }
         end
 
+        # The address gvproxy's DHCP server leased to this machine's MAC.
+        def leased_ip
+          leases = JSON.parse(UnixHttp.request(api_socket_path, "GET", "/services/dhcp/leases"))
+          leases.find { |_ip, mac| mac.to_s.casecmp?(@driver.mac_address.to_s) }&.first
+        rescue UnixHttp::Error, JSON::ParserError
+          nil
+        end
+
         private
+
+        # Forwards 127.0.0.1:local_port to the guest's SSH port, once the
+        # guest has leased an address.
+        def forward_ssh(local_port, guest_port)
+          return true if forwarded_path.file?
+
+          ip = leased_ip
+          return false unless ip
+
+          UnixHttp.request(api_socket_path, "POST", "/services/forwarder/expose",
+                           { local: "127.0.0.1:#{local_port}", remote: "#{ip}:#{guest_port}", protocol: "tcp" })
+          forwarded_path.write(ip)
+          true
+        rescue UnixHttp::Error => e
+          raise Errors::GvproxyStartFailed, log: "gvproxy could not forward 127.0.0.1:#{local_port} " \
+                                                 "to #{ip}:#{guest_port}: #{e.message}"
+        end
 
         def short_socket(suffix)
           hash = Digest::SHA1.hexdigest(@driver.data_dir.to_s)[0, 12]
@@ -279,6 +316,7 @@ module VagrantPlugins
         def cleanup_runtime_files
           FileUtils.rm_f(pid_path)
           FileUtils.rm_f(ssh_port_path)
+          FileUtils.rm_f(forwarded_path)
           FileUtils.rm_f(vfkit_socket_path)
           FileUtils.rm_f(api_socket_path)
         end
