@@ -40,11 +40,7 @@ module VagrantPlugins
         return nil unless state.id == :running
 
         port = @machine.config.ssh.guest_port || 22
-        ip = driver.ip_address(port: port)
-        return nil unless ip
-
-        # config.ssh.proxy_command, when set, still takes precedence.
-        { host: ip, port: port, proxy_command: Driver::SSH_PROXY_COMMAND }
+        driver.ssh_info(guest_port: port)
       end
 
       def state

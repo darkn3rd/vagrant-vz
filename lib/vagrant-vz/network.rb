@@ -1,0 +1,316 @@
+# frozen_string_literal: true
+
+require "digest"
+require "fileutils"
+require "socket"
+require "tmpdir"
+
+require_relative "dhcp_leases"
+
+module VagrantPlugins
+  module VZ
+    # Pluggable networking backends for vfkit VMs.
+    #
+    # Currently supported:
+    #   :nat     - Apple Virtualization.framework built-in NAT (default)
+    #   :gvproxy - gvisor-tap-vsock user-space network stack (opt-in)
+    #
+    # Future backends (e.g. :vpnkit, :vmnet_helper, :vmnet_broker) can be
+    # added by implementing the same interface and registering in BACKENDS.
+    module Network
+      # Base interface for network backends.
+      class Base
+        def initialize(driver, config)
+          @driver = driver
+          @config = config
+        end
+
+        def name
+          raise NotImplementedError
+        end
+
+        # Returns the vfkit --device string for virtio-net.
+        def vfkit_device(_mac)
+          raise NotImplementedError
+        end
+
+        # Starts any host-side network helper before vfkit boots.
+        def start; end
+
+        # Stops any host-side network helper after vfkit exits.
+        def stop; end
+
+        # Removes persistent logs/state on machine destroy.
+        def destroy
+          stop
+        end
+
+        # Probes and returns the guest's reachable host/IP for SSH, or nil.
+        def discover_ip(port: 22)
+          raise NotImplementedError
+        end
+
+        # Returns the Vagrant ssh_info hash, or nil if not yet reachable.
+        def ssh_info(guest_port: 22)
+          raise NotImplementedError
+        end
+      end
+
+      # Apple's built-in NAT via Virtualization.framework (virtio-net,nat).
+      class Nat < Base
+        def name = :nat
+
+        def vfkit_device(mac)
+          "virtio-net,nat,mac=#{mac}"
+        end
+
+        def discover_ip(port: 22)
+          mac = @driver.mac_address
+          return nil unless mac
+
+          candidates = (DhcpLeases.find_ips_in_arp(mac, arp_table) + DhcpLeases.find_ips(mac)).uniq
+          ip = candidates.find { |candidate| port_open?(candidate, port) }
+          @driver.ip_path.write(ip) if ip
+          ip
+        end
+
+        def ssh_info(guest_port: 22)
+          ip = @driver.ip_path.file? ? @driver.ip_path.read.strip : discover_ip(port: guest_port)
+          return nil unless ip
+
+          { host: ip, port: guest_port, proxy_command: Driver::SSH_PROXY_COMMAND }
+        end
+
+        private
+
+        def port_open?(ip, port)
+          system(Driver::NC, "-z", "-G", "2", ip, port.to_s, out: File::NULL, err: File::NULL)
+        end
+
+        def arp_table
+          IO.popen(["/usr/sbin/arp", "-an"], err: File::NULL, &:read)
+        rescue StandardError
+          ""
+        end
+      end
+
+      # User-space network stack powered by gvproxy (gvisor-tap-vsock).
+      # Attaches to vfkit over a unixgram socket and exposes guest SSH on a
+      # dynamically allocated localhost port.
+      class Gvproxy < Base
+        START_TIMEOUT = 10
+        STOP_TIMEOUT  = 5
+
+        def name = :gvproxy
+
+        def pid_path      = @driver.data_dir.join("gvproxy.pid")
+        def log_path      = @driver.data_dir.join("gvproxy.log")
+        def ssh_port_path = @driver.data_dir.join("gvproxy-ssh-port")
+
+        def vfkit_socket_path
+          short_socket("vfkit")
+        end
+
+        def api_socket_path
+          short_socket("api")
+        end
+
+        def vfkit_device(mac)
+          "virtio-net,unixSocketPath=#{VfkitCommand.safe(vfkit_socket_path)},mac=#{mac}"
+        end
+
+        def command(ssh_port:)
+          [
+            @config.gvproxy_path,
+            "-listen", "unix://#{api_socket_path}",
+            "-listen-vfkit", "unixgram://#{vfkit_socket_path}",
+            "-ssh-port", ssh_port.to_s
+          ]
+        end
+
+        def start
+          stop
+          ssh_port = allocate_local_port
+          cmd = command(ssh_port: ssh_port)
+
+          FileUtils.rm_f(vfkit_socket_path)
+          FileUtils.rm_f(api_socket_path)
+          ssh_port_path.write(ssh_port.to_s)
+
+          log = File.open(log_path, "a")
+          log.puts("==> #{Time.now} #{cmd.join(" ")}")
+          log.flush
+          pid = Process.spawn(*cmd, in: File::NULL, out: log, err: log,
+                                    pgroup: true, chdir: @driver.data_dir.to_s)
+          Process.detach(pid)
+          log.close
+          pid_path.write(pid.to_s)
+
+          wait_until_ready(pid)
+          pid
+        rescue Errno::ENOENT
+          cleanup_runtime_files
+          raise Errors::GvproxyNotFound, path: @config.gvproxy_path
+        end
+
+        def stop
+          pid = running_pid
+          if pid
+            signal(pid, "TERM")
+            signal(pid, "KILL") unless wait_for_exit(pid, STOP_TIMEOUT)
+          end
+        ensure
+          cleanup_runtime_files
+        end
+
+        def destroy
+          stop
+          FileUtils.rm_f(log_path)
+        end
+
+        def discover_ip(port: 22)
+          _ = port
+          local_port = current_ssh_port
+          return nil unless local_port
+
+          return nil unless local_port_open?(local_port)
+
+          @driver.ip_path.write("127.0.0.1")
+          "127.0.0.1"
+        end
+
+        def ssh_info(guest_port: 22)
+          _ = guest_port
+          local_port = current_ssh_port
+          return nil unless local_port
+
+          { host: "127.0.0.1", port: local_port }
+        end
+
+        private
+
+        def short_socket(suffix)
+          hash = Digest::SHA1.hexdigest(@driver.data_dir.to_s)[0, 12]
+          name = "vagrant-vz-gv-#{suffix}-#{hash}.sock"
+          path = File.join(Dir.tmpdir, name)
+          path.bytesize < 100 ? path : File.join("/tmp", name)
+        end
+
+        def allocate_local_port
+          server = TCPServer.new("127.0.0.1", 0)
+          port = server.addr[1]
+          server.close
+          port
+        end
+
+        def current_ssh_port
+          return nil unless ssh_port_path.file?
+
+          port = ssh_port_path.read.to_i
+          port.positive? ? port : nil
+        end
+
+        def local_port_open?(port)
+          sock = Socket.tcp("127.0.0.1", port, connect_timeout: 2)
+          sock.close
+          true
+        rescue StandardError
+          false
+        end
+
+        def wait_until_ready(pid)
+          deadline = Time.now + START_TIMEOUT
+          loop do
+            unless alive?(pid)
+              tail = log_tail
+              cleanup_runtime_files
+              raise Errors::GvproxyStartFailed, log: tail
+            end
+            return if File.socket?(vfkit_socket_path)
+            break if Time.now > deadline
+
+            sleep 0.2
+          end
+          tail = log_tail
+          stop
+          raise Errors::GvproxyStartFailed,
+                log: "gvproxy did not create #{vfkit_socket_path} within #{START_TIMEOUT}s\n#{tail}"
+        end
+
+        def running_pid
+          return nil unless pid_path.file?
+
+          pid = pid_path.read.to_i
+          return nil unless pid.positive? && alive?(pid) && gvproxy_process?(pid)
+
+          pid
+        end
+
+        def alive?(pid)
+          Process.kill(0, pid)
+          true
+        rescue Errno::ESRCH
+          false
+        rescue Errno::EPERM
+          true
+        end
+
+        def gvproxy_process?(pid)
+          comm = IO.popen(["/bin/ps", "-p", pid.to_s, "-o", "comm="], err: File::NULL, &:read).to_s
+          comm.include?("gvproxy")
+        end
+
+        def signal(pid, sig)
+          Process.kill(sig, pid)
+        rescue Errno::ESRCH
+          nil
+        end
+
+        def wait_for_exit(pid, timeout)
+          deadline = Time.now + timeout
+          while Time.now < deadline
+            return true unless alive?(pid)
+
+            sleep 0.2
+          end
+          !alive?(pid)
+        end
+
+        def cleanup_runtime_files
+          FileUtils.rm_f(pid_path)
+          FileUtils.rm_f(ssh_port_path)
+          FileUtils.rm_f(vfkit_socket_path)
+          FileUtils.rm_f(api_socket_path)
+        end
+
+        def log_tail(lines = 20)
+          return "" unless log_path.file?
+
+          log_path.readlines.last(lines).join
+        end
+      end
+
+      BACKENDS = {
+        nat:     Nat,
+        gvproxy: Gvproxy
+      }.freeze
+
+      SUPPORTED = BACKENDS.keys.freeze
+
+      module_function
+
+      def supported?(name)
+        BACKENDS.key?(name.to_sym)
+      rescue NoMethodError
+        false
+      end
+
+      def build(name, driver, config)
+        klass = BACKENDS[name.to_sym]
+        raise ArgumentError, "unsupported network backend: #{name.inspect}" unless klass
+
+        klass.new(driver, config)
+      end
+    end
+  end
+end

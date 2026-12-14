@@ -39,9 +39,20 @@ class VfkitCommandTest < Minitest::Test
     args = Cmd.build(base.merge(shares: [{ tag: "t1", path: "/src" }], rosetta: "rosetta", gui: true,
                                 extra_args: ["--log-level", "debug"]))
     assert_includes args, "virtio-fs,sharedDir=/src,mountTag=t1"
-    assert_includes args, "rosetta,mountTag=rosetta"
+    assert_includes args, "rosetta,mountTag=rosetta,install"
     assert_includes args, "--gui"
     assert_equal ["--log-level", "debug"], args.last(2)
+  end
+
+  def test_rosetta_without_install
+    args = Cmd.build(base.merge(rosetta: "rosetta", rosetta_install: false))
+    assert_includes args, "rosetta,mountTag=rosetta"
+  end
+
+  def test_custom_net_device
+    args = Cmd.build(base.merge(net_device: "virtio-net,unixSocketPath=/tmp/gv.sock,mac=52:54:00:12:34:56"))
+    assert_includes args, "virtio-net,unixSocketPath=/tmp/gv.sock,mac=52:54:00:12:34:56"
+    refute_includes args, "virtio-net,nat,mac=52:54:00:12:34:56"
   end
 
   def test_rejects_comma_paths
