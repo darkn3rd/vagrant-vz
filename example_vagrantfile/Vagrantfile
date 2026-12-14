@@ -1,0 +1,111 @@
+# Every vagrant-vz option, set to its default, with what it does. Lines that
+# are commented out show other choices. Copy what you need into your own
+# Vagrantfile; you only have to write the options you change.
+#
+#   vagrant up --provider vz
+
+Vagrant.configure("2") do |config|
+  # A box built for this Mac's architecture: a native "vz" box (raw disk) or
+  # a "libvirt" box (qcow2, converted to raw on first boot with qemu-img).
+  config.vm.box = "hako/ubuntu-26.04"
+
+  # Host folders are shared with virtio-fs by default: the device is attached
+  # when vfkit starts, and the folder is mounted once SSH is up.
+  config.vm.synced_folder ".", "/vagrant"
+  # config.vm.synced_folder ".", "/vagrant", type: "rsync"
+
+  config.vm.provider :vz do |vz|
+    # --- Size ---------------------------------------------------------------
+
+    vz.cpus      = 2
+    vz.memory    = 2048 # MiB
+    # Grow the boot disk to this many GiB before boot. Never shrinks; the
+    # guest grows its partition and filesystem itself (cloud-init's growpart).
+    vz.disk_size = nil
+    # vz.disk_size = 40
+
+    # --- Network --------------------------------------------------------------
+    #
+    # :nat  Apple's NAT, run by macOS. The guest gets an address on
+    #       192.168.64.0/24 from macOS's DHCP server, and the Mac reaches it
+    #       directly at that address on any port; forwarded_port lines are
+    #       ignored. SSH goes through /usr/bin/nc, and the terminal app needs
+    #       macOS Local Network permission. VMs on this network can't reach
+    #       each other.
+    #
+    # :gvproxy  gvproxy's user-space network, one private 192.168.127.0/24
+    #       per machine. The guest is reached only through forwarded ports on
+    #       the Mac (SSH on 127.0.0.1:2222 or the next free port), as with
+    #       VirtualBox. No Local Network permission needed. From the guest,
+    #       192.168.127.254 is the Mac's 127.0.0.1, which is how machines
+    #       reach each other's forwarded ports. Needs gvproxy, which comes
+    #       with `brew install podman`.
+    vz.network = :nat
+    # vz.network = :gvproxy
+
+    # gvproxy binary for :gvproxy. nil looks on PATH, then where Homebrew's
+    # podman and the podman.io installer put it.
+    vz.gvproxy_path = nil
+    # vz.gvproxy_path = "/path/to/gvproxy-darwin"
+
+    # MAC address of the network card. nil generates one when the machine is
+    # created and keeps it; set one to make the guest's DHCP lease stable.
+    vz.mac_address = nil
+    # vz.mac_address = "52:54:00:12:34:56"
+
+    # Seconds to wait for the guest to get an address after boot.
+    vz.ip_timeout = 180
+
+    # --- Rosetta (Apple Silicon) ------------------------------------------------
+    #
+    # Shares Rosetta with the guest as a virtio-fs device tagged "rosetta"
+    # (or the tag given), so x86_64 Linux programs can run in an arm64 guest.
+    # The guest still has to mount it and register it with binfmt_misc; see
+    # "Rosetta" in the README. Rejected on Intel Macs.
+    vz.rosetta = false
+    # vz.rosetta = true
+    # vz.rosetta = "my-tag"
+
+    # With rosetta on: if Rosetta isn't installed on the Mac, true lets macOS
+    # offer to install it when the VM starts; false makes the start fail.
+    vz.rosetta_install = true
+
+    # --- Display ------------------------------------------------------------------
+
+    # Open a vfkit window with a display, keyboard and pointer.
+    vz.gui = false
+
+    # --- Tools ----------------------------------------------------------------------
+
+    vz.vfkit_path    = "vfkit"
+    vz.qemu_img_path = "qemu-img"
+    # Appended to the vfkit command line as is.
+    vz.extra_args    = []
+    # vz.extra_args  = ["--log-level", "debug"]
+  end
+
+  # --- Forwarded ports (vz.network = :gvproxy) -----------------------------------
+  #
+  # Vagrant always forwards SSH (guest 22, host 127.0.0.1:2222, auto_correct).
+  # Without host_ip a port listens on every interface of the Mac. A host port
+  # that's taken stops `vagrant up`, unless auto_correct moves it to a free
+  # port in config.vm.usable_port_range.
+  #
+  # config.vm.network "forwarded_port", guest: 80, host: 8080
+  # config.vm.network "forwarded_port", guest: 5432, host: 5432, host_ip: "127.0.0.1"
+  # config.vm.network "forwarded_port", guest: 3000, host: 3000, auto_correct: true
+  # config.ssh.guest_port = 22
+  # config.vm.usable_port_range = 2200..2250
+
+  # --- Several machines -----------------------------------------------------------
+  #
+  # With :gvproxy each machine gets its own network and SSH port. One
+  # machine reaches another through the other's forwarded port on the Mac:
+  #
+  # config.vm.define "db" do |db|
+  #   db.vm.network "forwarded_port", guest: 5432, host: 15432, host_ip: "127.0.0.1"
+  # end
+  # config.vm.define "app" do |app|
+  #   # in the app guest: psql -h 192.168.127.254 -p 15432
+  # end
+end
