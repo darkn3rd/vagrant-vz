@@ -100,6 +100,7 @@ writes to it.
 | `disk_size`     | `nil`        | Grow the boot disk to this many GiB before boot; never shrinks      |
 | `gui`           | `false`      | Open a vfkit window with a display, keyboard and pointer            |
 | `rosetta`       | `false`      | `true` or a mount tag: share Rosetta with the guest (Apple Silicon) |
+| `rosetta_install` | `true`     | With `rosetta` on, let macOS offer to install Rosetta if it is missing |
 | `mac_address`   | generated    | MAC address of the NAT interface                                    |
 | `ip_timeout`    | `180`        | Seconds to wait for the guest to get an address and accept SSH      |
 | `vfkit_path`    | `"vfkit"`    | vfkit binary                                                        |

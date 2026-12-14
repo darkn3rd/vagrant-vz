@@ -136,18 +136,19 @@ module VagrantPlugins
 
       def start(config, shares: [])
         cmd = VfkitCommand.build(
-          vfkit:       config.vfkit_path,
-          cpus:        config.cpus,
-          memory:      config.memory,
-          efi_store:   efi_store_path,
-          disks:       disks,
-          mac:         mac_address,
-          rest_socket: socket_path,
-          console_log: console_log_path,
-          shares:      shares,
-          rosetta:     config.rosetta || nil,
-          gui:         config.gui,
-          extra_args:  config.extra_args
+          vfkit:           config.vfkit_path,
+          cpus:            config.cpus,
+          memory:          config.memory,
+          efi_store:       efi_store_path,
+          disks:           disks,
+          mac:             mac_address,
+          rest_socket:     socket_path,
+          console_log:     console_log_path,
+          shares:          shares,
+          rosetta:         config.rosetta || nil,
+          rosetta_install: config.rosetta_install,
+          gui:             config.gui,
+          extra_args:      config.extra_args
         )
         @logger.info("Starting vfkit: #{cmd.inspect}")
 

@@ -14,7 +14,11 @@ module VagrantPlugins
       # Open a vfkit window with a virtio-gpu display, keyboard and pointer.
       attr_accessor :gui
       # Expose Rosetta to the guest under this mount tag (Apple Silicon only).
+      # Off by default; true means the tag "rosetta".
       attr_accessor :rosetta
+      # With rosetta on, let macOS offer to install Rosetta if it is missing.
+      # When false and Rosetta is not installed, the VM fails to start.
+      attr_accessor :rosetta_install
       # Fixed MAC address for the NAT interface; generated when nil.
       attr_accessor :mac_address
       # Path or name of the vfkit binary.
@@ -27,31 +31,33 @@ module VagrantPlugins
       attr_accessor :extra_args
 
       def initialize
-        @cpus          = UNSET_VALUE
-        @memory        = UNSET_VALUE
-        @disk_size     = UNSET_VALUE
-        @gui           = UNSET_VALUE
-        @rosetta       = UNSET_VALUE
-        @mac_address   = UNSET_VALUE
-        @vfkit_path    = UNSET_VALUE
-        @qemu_img_path = UNSET_VALUE
-        @ip_timeout    = UNSET_VALUE
-        @extra_args    = UNSET_VALUE
+        @cpus            = UNSET_VALUE
+        @memory          = UNSET_VALUE
+        @disk_size       = UNSET_VALUE
+        @gui             = UNSET_VALUE
+        @rosetta         = UNSET_VALUE
+        @rosetta_install = UNSET_VALUE
+        @mac_address     = UNSET_VALUE
+        @vfkit_path      = UNSET_VALUE
+        @qemu_img_path   = UNSET_VALUE
+        @ip_timeout      = UNSET_VALUE
+        @extra_args      = UNSET_VALUE
       end
 
       def finalize!
-        @cpus          = 2 if @cpus == UNSET_VALUE
-        @memory        = 2048 if @memory == UNSET_VALUE
-        @disk_size     = nil if @disk_size == UNSET_VALUE
-        @gui           = false if @gui == UNSET_VALUE
-        @rosetta       = false if @rosetta == UNSET_VALUE
-        @rosetta       = "rosetta" if @rosetta == true
-        @mac_address   = nil if @mac_address == UNSET_VALUE
-        @vfkit_path    = "vfkit" if @vfkit_path == UNSET_VALUE
-        @qemu_img_path = "qemu-img" if @qemu_img_path == UNSET_VALUE
-        @ip_timeout    = 180 if @ip_timeout == UNSET_VALUE
-        @extra_args    = [] if @extra_args == UNSET_VALUE
-        @extra_args    = Array(@extra_args).map(&:to_s)
+        @cpus            = 2 if @cpus == UNSET_VALUE
+        @memory          = 2048 if @memory == UNSET_VALUE
+        @disk_size       = nil if @disk_size == UNSET_VALUE
+        @gui             = false if @gui == UNSET_VALUE
+        @rosetta         = false if @rosetta == UNSET_VALUE
+        @rosetta         = "rosetta" if @rosetta == true
+        @rosetta_install = true if @rosetta_install == UNSET_VALUE
+        @mac_address     = nil if @mac_address == UNSET_VALUE
+        @vfkit_path      = "vfkit" if @vfkit_path == UNSET_VALUE
+        @qemu_img_path   = "qemu-img" if @qemu_img_path == UNSET_VALUE
+        @ip_timeout      = 180 if @ip_timeout == UNSET_VALUE
+        @extra_args      = [] if @extra_args == UNSET_VALUE
+        @extra_args      = Array(@extra_args).map(&:to_s)
       end
 
       def validate(_machine)
@@ -71,6 +77,9 @@ module VagrantPlugins
         end
         if @rosetta && !apple_silicon?
           errors << "vz.rosetta needs an Apple Silicon Mac; this one is Intel"
+        end
+        unless [true, false].include?(@rosetta_install)
+          errors << "vz.rosetta_install must be true or false"
         end
 
         { "VZ Provider" => errors }
