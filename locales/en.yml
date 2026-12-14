@@ -80,3 +80,12 @@ en:
         gvproxy failed to start. Last lines of gvproxy.log:
 
         %{log}
+      gvproxy_stopped: |-
+        gvproxy, which carries this machine's network, is no longer running.
+        Run `vagrant reload` to start it again. Last lines of gvproxy.log:
+
+        %{log}
+      gvproxy_no_lease: |-
+        The VM (MAC %{mac}) did not get an address from gvproxy's DHCP server
+        within %{timeout}s. Check that the guest runs DHCP on its network
+        interface. The serial console output is in %{console}.

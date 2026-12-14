@@ -180,15 +180,22 @@ module VagrantPlugins
           FileUtils.rm_f(log_path)
         end
 
+        # The guest is up on the network once gvproxy's DHCP server has
+        # leased it an address; that is also when the SSH forward can be
+        # set up. (Checking the forwarded localhost port says nothing:
+        # gvproxy accepts connections on it whether or not the guest is up.)
         def discover_ip(port: 22)
+          raise Errors::GvproxyStopped, log: log_tail unless running_pid
+
           local_port = current_ssh_port
           return nil unless local_port
-          return nil unless forward_ssh(local_port, port)
 
-          return nil unless local_port_open?(local_port)
+          ip = leased_ip
+          return nil unless ip
 
-          @driver.ip_path.write("127.0.0.1")
-          "127.0.0.1"
+          forward_ssh(local_port, ip, port)
+          @driver.ip_path.write(ip)
+          ip
         end
 
         def ssh_info(guest_port: 22)
@@ -209,18 +216,13 @@ module VagrantPlugins
 
         private
 
-        # Forwards 127.0.0.1:local_port to the guest's SSH port, once the
-        # guest has leased an address.
-        def forward_ssh(local_port, guest_port)
-          return true if forwarded_path.file?
-
-          ip = leased_ip
-          return false unless ip
+        # Forwards 127.0.0.1:local_port to the guest's SSH port.
+        def forward_ssh(local_port, ip, guest_port)
+          return if forwarded_path.file?
 
           UnixHttp.request(api_socket_path, "POST", "/services/forwarder/expose",
                            { local: "127.0.0.1:#{local_port}", remote: "#{ip}:#{guest_port}", protocol: "tcp" })
           forwarded_path.write(ip)
-          true
         rescue UnixHttp::Error => e
           raise Errors::GvproxyStartFailed, log: "gvproxy could not forward 127.0.0.1:#{local_port} " \
                                                  "to #{ip}:#{guest_port}: #{e.message}"
@@ -247,14 +249,6 @@ module VagrantPlugins
           port.positive? ? port : nil
         end
 
-        def local_port_open?(port)
-          sock = Socket.tcp("127.0.0.1", port, connect_timeout: 2)
-          sock.close
-          true
-        rescue StandardError
-          false
-        end
-
         def wait_until_ready(pid)
           deadline = Time.now + START_TIMEOUT
           loop do
@@ -263,7 +257,7 @@ module VagrantPlugins
               cleanup_runtime_files
               raise Errors::GvproxyStartFailed, log: tail
             end
-            return if File.socket?(vfkit_socket_path)
+            return if File.socket?(vfkit_socket_path) && File.socket?(api_socket_path)
             break if Time.now > deadline
 
             sleep 0.2
@@ -271,7 +265,7 @@ module VagrantPlugins
           tail = log_tail
           stop
           raise Errors::GvproxyStartFailed,
-                log: "gvproxy did not create #{vfkit_socket_path} within #{START_TIMEOUT}s\n#{tail}"
+                log: "gvproxy did not open its sockets within #{START_TIMEOUT}s\n#{tail}"
         end
 
         def running_pid
