@@ -149,8 +149,8 @@ module VagrantPlugins
         # The gvproxy to run: vz.gvproxy_path when set (a path, or a name
         # looked up on PATH), else gvproxy on PATH, else the first of
         # KNOWN_PATHS that exists. nil when there is none.
-        def self.locate(setting, path_env: ENV.fetch("PATH", ""))
-          candidates = setting ? [setting.to_s] : ["gvproxy", *KNOWN_PATHS]
+        def self.locate(setting, path_env: ENV.fetch("PATH", ""), known: KNOWN_PATHS)
+          candidates = setting ? [setting.to_s] : ["gvproxy", *known]
           candidates.each do |candidate|
             found = if candidate.include?("/")
                       path = File.expand_path(candidate)
@@ -308,7 +308,7 @@ module VagrantPlugins
         end
 
         def wait_until_ready(pid)
-          deadline = Time.now + START_TIMEOUT
+          deadline = Time.now + self.class::START_TIMEOUT
           loop do
             unless alive?(pid)
               tail = log_tail
@@ -323,7 +323,7 @@ module VagrantPlugins
           tail = log_tail
           stop
           raise Errors::GvproxyStartFailed,
-                log: "gvproxy did not open its sockets within #{START_TIMEOUT}s\n#{tail}"
+                log: "gvproxy did not open its sockets within #{self.class::START_TIMEOUT}s\n#{tail}"
         end
 
         def running_pid
