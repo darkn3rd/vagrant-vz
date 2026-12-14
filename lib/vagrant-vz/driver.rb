@@ -9,6 +9,7 @@ require "tmpdir"
 require "digest"
 
 require_relative "dhcp_leases"
+require_relative "forwarded_ports"
 require_relative "network"
 require_relative "unix_http"
 require_relative "vfkit_command"
@@ -151,6 +152,10 @@ module VagrantPlugins
         active_network.ssh_info(guest_port: guest_port)
       end
 
+      def forward_ports(ports)
+        active_network.forward_ports(ports)
+      end
+
       # -- lifecycle -----------------------------------------------------------
 
       def start(config, shares: [])
@@ -231,6 +236,7 @@ module VagrantPlugins
       def destroy
         stop(force: true)
         active_network.destroy
+        ForwardedPorts.delete(@data_dir)
         disks.each { |d| FileUtils.rm_f(d) }
         [efi_store_path, mac_path, ip_path, log_path, console_log_path, network_path].each { |p| FileUtils.rm_f(p) }
       end

@@ -58,6 +58,10 @@ module VagrantPlugins
       class GvproxyNoLease < VZError
         error_key(:gvproxy_no_lease)
       end
+
+      class ForwardPortFailed < VZError
+        error_key(:forward_port_failed)
+      end
     end
   end
 end

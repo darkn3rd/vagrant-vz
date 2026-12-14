@@ -15,6 +15,12 @@ en:
     force_halting: "Stopping the VM..."
     destroying: "Deleting the VM's disks and state..."
     mounting_folders: "Mounting virtiofs shared folders..."
+    forwarding_ports: "Forwarding ports..."
+    forwarding_port: "%{guest} (guest) => %{host} (host, %{protocol})"
+    forwarded_ports_ignored: |-
+      Forwarded ports other than SSH are ignored with Apple's NAT (vz.network
+      = :nat): the host reaches the guest directly at %{ip}. Use %{ip}:<port>,
+      or set vz.network = :gvproxy to forward ports from the host.
 
     states:
       short_not_created: "not created"
@@ -97,6 +103,14 @@ en:
         Run `vagrant reload` to start it again. Last lines of gvproxy.log:
 
         %{log}
+      forward_port_failed: |-
+        gvproxy could not forward %{host} to guest port %{guest} (%{protocol}):
+
+          %{reason}
+
+        Something else on this Mac may be listening on that port already. Pick
+        another host port for it in the Vagrantfile, or add `auto_correct: true`
+        to the forwarded_port so Vagrant picks a free one.
       gvproxy_no_lease: |-
         The VM (MAC %{mac}) did not get an address from gvproxy's DHCP server
         within %{timeout}s. Check that the guest runs DHCP on its network

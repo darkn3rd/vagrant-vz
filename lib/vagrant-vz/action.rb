@@ -12,6 +12,9 @@ module VagrantPlugins
       autoload :Boot,       action_root.join("boot")
       autoload :Destroy,    action_root.join("destroy")
       autoload :ForceHalt,  action_root.join("force_halt")
+      autoload :ForwardPorts, action_root.join("forward_ports")
+      autoload :ForwardsPorts, action_root.join("forwards_ports")
+      autoload :PrepareForwardedPortCollisionParams, action_root.join("prepare_forwarded_port_collision_params")
       autoload :Import,     action_root.join("import")
       autoload :ResizeDisk, action_root.join("resize_disk")
       autoload :WaitForIP,  action_root.join("wait_for_ip")
@@ -51,9 +54,19 @@ module VagrantPlugins
             b2.use SyncedFolders
             b2.use SetHostname
             b2.use ResizeDisk
-            b2.use Boot
-            b2.use WaitForIP
-            b2.use WaitForCommunicator, [:running]
+            # Only backends that forward host ports (gvproxy) check them for
+            # collisions; the rest of the start runs inside, so the ports
+            # Vagrant leases stay reserved until they are forwarded.
+            b2.use Call, ForwardsPorts do |env2, b3|
+              if env2[:result]
+                b3.use PrepareForwardedPortCollisionParams
+                b3.use HandleForwardedPortCollisions
+              end
+              b3.use Boot
+              b3.use WaitForIP
+              b3.use ForwardPorts
+              b3.use WaitForCommunicator, [:running]
+            end
           end
         end
       end
