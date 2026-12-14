@@ -54,6 +54,12 @@ class VfkitCommandTest < Minitest::Test
     refute(Cmd.build(base).any? { |arg| arg.start_with?("rosetta") })
   end
 
+  def test_custom_net_device
+    args = Cmd.build(base.merge(net_device: "virtio-net,unixSocketPath=/tmp/gv.sock,mac=52:54:00:12:34:56"))
+    assert_includes args, "virtio-net,unixSocketPath=/tmp/gv.sock,mac=52:54:00:12:34:56"
+    refute_includes args, "virtio-net,nat,mac=52:54:00:12:34:56"
+  end
+
   def test_rejects_comma_paths
     assert_raises(ArgumentError) { Cmd.build(base.merge(disks: ["/a,b.img"])) }
   end

@@ -73,3 +73,10 @@ en:
         If the console shows a login prompt, macOS Local Network privacy may be
         blocking this terminal app: allow it under System Settings, Privacy &
         Security, Local Network, then restart it.
+      gvproxy_not_found: |-
+        gvproxy was not found (looked for '%{path}'). Install it or set
+        `vz.gvproxy_path` in your Vagrantfile (or use `vz.network = :nat`).
+      gvproxy_start_failed: |-
+        gvproxy failed to start. Last lines of gvproxy.log:
+
+        %{log}

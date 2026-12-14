@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "host_arch"
+require_relative "network"
 
 module VagrantPlugins
   module VZ
@@ -19,6 +20,10 @@ module VagrantPlugins
       # With rosetta on, let macOS offer to install Rosetta if it is missing.
       # When false and Rosetta is not installed, the VM fails to start.
       attr_accessor :rosetta_install
+      # Network backend: :nat (default, Apple built-in NAT) or :gvproxy.
+      attr_accessor :network
+      # Path or name of the gvproxy binary (used when network == :gvproxy).
+      attr_accessor :gvproxy_path
       # Fixed MAC address for the NAT interface; generated when nil.
       attr_accessor :mac_address
       # Path or name of the vfkit binary.
@@ -37,6 +42,8 @@ module VagrantPlugins
         @gui             = UNSET_VALUE
         @rosetta         = UNSET_VALUE
         @rosetta_install = UNSET_VALUE
+        @network         = UNSET_VALUE
+        @gvproxy_path    = UNSET_VALUE
         @mac_address     = UNSET_VALUE
         @vfkit_path      = UNSET_VALUE
         @qemu_img_path   = UNSET_VALUE
@@ -52,6 +59,9 @@ module VagrantPlugins
         @rosetta         = false if @rosetta == UNSET_VALUE
         @rosetta         = "rosetta" if @rosetta == true
         @rosetta_install = true if @rosetta_install == UNSET_VALUE
+        @network         = :nat if @network == UNSET_VALUE
+        @network         = @network.to_sym if @network.is_a?(String)
+        @gvproxy_path    = "gvproxy" if @gvproxy_path == UNSET_VALUE
         @mac_address     = nil if @mac_address == UNSET_VALUE
         @vfkit_path      = "vfkit" if @vfkit_path == UNSET_VALUE
         @qemu_img_path   = "qemu-img" if @qemu_img_path == UNSET_VALUE
@@ -80,6 +90,10 @@ module VagrantPlugins
         end
         unless [true, false].include?(@rosetta_install)
           errors << "vz.rosetta_install must be true or false"
+        end
+        unless Network.supported?(@network)
+          supported = Network::SUPPORTED.map(&:to_s).join(", ")
+          errors << "vz.network must be one of: #{supported} (got #{@network.inspect})"
         end
 
         { "VZ Provider" => errors }

@@ -9,6 +9,7 @@ require "tmpdir"
 require "digest"
 
 require_relative "dhcp_leases"
+require_relative "network"
 require_relative "vfkit_command"
 
 module VagrantPlugins
@@ -88,6 +89,11 @@ module VagrantPlugins
         mac_path.file? ? mac_path.read.strip : nil
       end
 
+      def network(config = @machine.provider_config)
+        backend = config&.network || :nat
+        Network.build(backend, self, config)
+      end
+
       # -- state ---------------------------------------------------------------
 
       def created?
@@ -118,23 +124,20 @@ module VagrantPlugins
         discover_ip(port: port)
       end
 
-      # Several addresses can point at the same MAC: an early lease from the
-      # firmware or initramfs, then the one the booted OS asked for. The live
-      # one is whichever answers on the SSH port. ARP entries come first since
-      # they reflect current traffic.
       def discover_ip(port: 22)
-        mac = mac_address
-        return nil unless mac
+        network.discover_ip(port: port)
+      end
 
-        candidates = (DhcpLeases.find_ips_in_arp(mac, arp_table) + DhcpLeases.find_ips(mac)).uniq
-        ip = candidates.find { |candidate| port_open?(candidate, port) }
-        ip_path.write(ip) if ip
-        ip
+      def ssh_info(guest_port: 22)
+        network.ssh_info(guest_port: guest_port)
       end
 
       # -- lifecycle -----------------------------------------------------------
 
       def start(config, shares: [])
+        net = network(config)
+        net.start
+
         cmd = VfkitCommand.build(
           vfkit:           config.vfkit_path,
           cpus:            config.cpus,
@@ -142,6 +145,7 @@ module VagrantPlugins
           efi_store:       efi_store_path,
           disks:           disks,
           mac:             mac_address,
+          net_device:      net.vfkit_device(mac_address),
           rest_socket:     socket_path,
           console_log:     console_log_path,
           shares:          shares,
@@ -168,9 +172,14 @@ module VagrantPlugins
         wait_until_started(pid)
         pid
       rescue VfkitCommand::NoBootDisk
+        net&.stop
         raise Errors::MachineDiskMissing, path: disk_path(0).to_s
       rescue Errno::ENOENT
+        net&.stop
         raise Errors::VfkitNotFound, path: config.vfkit_path
+      rescue StandardError
+        net&.stop
+        raise
       end
 
       # Asks Virtualization.framework to stop the VM: "Stop" sends the guest a
@@ -178,26 +187,28 @@ module VagrantPlugins
       # if the REST endpoint is unreachable or vfkit does not exit.
       def stop(force: false)
         pid = running_pid
-        return unless pid
+        if pid
+          @cached_state = nil
+          begin
+            rest_request("POST", "/vm/state", { state: force ? "HardStop" : "Stop" })
+          rescue StandardError => e
+            @logger.warn("REST stop failed (#{e.message}); signalling vfkit")
+            signal(pid, "TERM")
+          end
 
-        @cached_state = nil
-        begin
-          rest_request("POST", "/vm/state", { state: force ? "HardStop" : "Stop" })
-        rescue StandardError => e
-          @logger.warn("REST stop failed (#{e.message}); signalling vfkit")
-          signal(pid, "TERM")
-        end
-
-        unless wait_for_exit(pid, STOP_TIMEOUT)
-          signal(pid, "TERM")
-          signal(pid, "KILL") unless wait_for_exit(pid, 5)
+          unless wait_for_exit(pid, STOP_TIMEOUT)
+            signal(pid, "TERM")
+            signal(pid, "KILL") unless wait_for_exit(pid, 5)
+          end
         end
       ensure
+        network.stop
         cleanup_runtime_files
       end
 
       def destroy
         stop(force: true)
+        network.destroy
         disks.each { |d| FileUtils.rm_f(d) }
         [efi_store_path, mac_path, ip_path, log_path, console_log_path].each { |p| FileUtils.rm_f(p) }
       end
@@ -271,16 +282,6 @@ module VagrantPlugins
         FileUtils.rm_f(socket_path)
         FileUtils.rm_f(ip_path)
         @cached_state = nil
-      end
-
-      def port_open?(ip, port)
-        system(NC, "-z", "-G", "2", ip, port.to_s, out: File::NULL, err: File::NULL)
-      end
-
-      def arp_table
-        IO.popen(["/usr/sbin/arp", "-an"], err: File::NULL, &:read)
-      rescue StandardError
-        ""
       end
 
       # Vagrant asks for the state many times a second while it waits for
