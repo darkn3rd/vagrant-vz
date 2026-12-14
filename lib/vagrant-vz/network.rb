@@ -114,6 +114,43 @@ module VagrantPlugins
         START_TIMEOUT = 10
         STOP_TIMEOUT  = 5
 
+        # gvproxy usually isn't on PATH: Podman keeps it in a libexec
+        # directory. These are Homebrew's podman formula on Apple Silicon
+        # and on Intel, then the podman.io installer.
+        KNOWN_PATHS = %w[
+          /opt/homebrew/opt/podman/libexec/podman/gvproxy
+          /usr/local/opt/podman/libexec/podman/gvproxy
+          /opt/podman/bin/gvproxy
+        ].freeze
+
+        # Where locate looks, in order, as shown in the not-found error.
+        def self.search_list(setting)
+          setting ? [setting.to_s] : ["gvproxy on PATH", *KNOWN_PATHS]
+        end
+
+        # The gvproxy to run: vz.gvproxy_path when set (a path, or a name
+        # looked up on PATH), else gvproxy on PATH, else the first of
+        # KNOWN_PATHS that exists. nil when there is none.
+        def self.locate(setting, path_env: ENV.fetch("PATH", ""))
+          candidates = setting ? [setting.to_s] : ["gvproxy", *KNOWN_PATHS]
+          candidates.each do |candidate|
+            found = if candidate.include?("/")
+                      path = File.expand_path(candidate)
+                      path if executable_file?(path)
+                    else
+                      path_env.split(File::PATH_SEPARATOR)
+                              .map { |dir| File.join(dir, candidate) }
+                              .find { |path| executable_file?(path) }
+                    end
+            return found if found
+          end
+          nil
+        end
+
+        def self.executable_file?(path)
+          File.file?(path) && File.executable?(path)
+        end
+
         def name = :gvproxy
 
         def pid_path      = @driver.data_dir.join("gvproxy.pid")
@@ -134,9 +171,9 @@ module VagrantPlugins
           "virtio-net,unixSocketPath=#{VfkitCommand.safe(vfkit_socket_path)},mac=#{mac}"
         end
 
-        def command
+        def command(binary)
           [
-            @config.gvproxy_path,
+            binary,
             "-listen", "unix://#{api_socket_path}",
             "-listen-vfkit", "unixgram://#{vfkit_socket_path}",
             "-ssh-port", "-1"
@@ -144,9 +181,15 @@ module VagrantPlugins
         end
 
         def start
+          binary = self.class.locate(@config&.gvproxy_path)
+          unless binary
+            raise Errors::GvproxyNotFound,
+                  searched: self.class.search_list(@config&.gvproxy_path).map { |p| "  #{p}" }.join("\n")
+          end
+
           stop
           ssh_port = allocate_local_port
-          cmd = command
+          cmd = command(binary)
 
           FileUtils.rm_f(vfkit_socket_path)
           FileUtils.rm_f(api_socket_path)
@@ -163,9 +206,6 @@ module VagrantPlugins
 
           wait_until_ready(pid)
           pid
-        rescue Errno::ENOENT
-          cleanup_runtime_files
-          raise Errors::GvproxyNotFound, path: @config.gvproxy_path
         end
 
         def stop

@@ -39,7 +39,7 @@ class NetworkTest < Minitest::Test
       assert_includes device, ",mac=52:54:00:12:34:56"
       assert_operator net.vfkit_socket_path.bytesize, :<, 104
 
-      cmd = net.command
+      cmd = net.command("/opt/homebrew/bin/gvproxy")
       assert_equal "/opt/homebrew/bin/gvproxy", cmd.first
       assert_includes cmd, "-listen-vfkit"
       assert_includes cmd, "unixgram://#{net.vfkit_socket_path}"

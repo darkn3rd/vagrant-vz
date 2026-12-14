@@ -74,8 +74,20 @@ en:
         blocking this terminal app: allow it under System Settings, Privacy &
         Security, Local Network, then restart it.
       gvproxy_not_found: |-
-        gvproxy was not found (looked for '%{path}'). Install it or set
-        `vz.gvproxy_path` in your Vagrantfile (or use `vz.network = :nat`).
+        This machine uses `vz.network = :gvproxy`, but gvproxy was not found.
+        Looked for:
+
+        %{searched}
+
+        gvproxy comes with Podman. Install it with
+
+          brew install podman
+
+        and it is found automatically; there is no need to run Podman itself.
+        Or download gvproxy-darwin from
+        https://github.com/containers/gvisor-tap-vsock/releases, make it
+        executable, and set `vz.gvproxy_path` to it. To use Apple's NAT
+        instead, remove `vz.network = :gvproxy` from the Vagrantfile.
       gvproxy_start_failed: |-
         gvproxy failed to start. Last lines of gvproxy.log:
 

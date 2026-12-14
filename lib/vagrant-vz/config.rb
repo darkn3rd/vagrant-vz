@@ -22,7 +22,9 @@ module VagrantPlugins
       attr_accessor :rosetta_install
       # Network backend: :nat (default, Apple built-in NAT) or :gvproxy.
       attr_accessor :network
-      # Path or name of the gvproxy binary (used when network == :gvproxy).
+      # gvproxy binary for vz.network = :gvproxy: a path, or a name looked up
+      # on PATH. When nil, gvproxy is looked for on PATH and then where
+      # Podman installs it (see Network::Gvproxy::KNOWN_PATHS).
       attr_accessor :gvproxy_path
       # Fixed MAC address for the NAT interface; generated when nil.
       attr_accessor :mac_address
@@ -61,7 +63,7 @@ module VagrantPlugins
         @rosetta_install = true if @rosetta_install == UNSET_VALUE
         @network         = :nat if @network == UNSET_VALUE
         @network         = @network.to_sym if @network.is_a?(String)
-        @gvproxy_path    = "gvproxy" if @gvproxy_path == UNSET_VALUE
+        @gvproxy_path    = nil if @gvproxy_path == UNSET_VALUE
         @mac_address     = nil if @mac_address == UNSET_VALUE
         @vfkit_path      = "vfkit" if @vfkit_path == UNSET_VALUE
         @qemu_img_path   = "qemu-img" if @qemu_img_path == UNSET_VALUE
