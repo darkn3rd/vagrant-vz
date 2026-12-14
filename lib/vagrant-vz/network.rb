@@ -3,6 +3,7 @@
 require "digest"
 require "json"
 require "fileutils"
+require "pathname"
 require "socket"
 require "tmpdir"
 
@@ -20,6 +21,8 @@ module VagrantPlugins
     # Future backends (e.g. :vpnkit, :vmnet_helper, :vmnet_broker) can be
     # added by implementing the same interface and registering in BACKENDS.
     module Network
+      # Data-dir file naming the backend a machine booted with.
+      BACKEND_FILE = "network"
       # Base interface for network backends.
       class Base
         def initialize(driver, config)
@@ -272,7 +275,7 @@ module VagrantPlugins
           return nil unless pid_path.file?
 
           pid = pid_path.read.to_i
-          return nil unless pid.positive? && alive?(pid) && gvproxy_process?(pid)
+          return nil unless pid.positive? && alive?(pid) && this_machines_gvproxy?(pid)
 
           pid
         end
@@ -286,9 +289,13 @@ module VagrantPlugins
           true
         end
 
-        def gvproxy_process?(pid)
-          comm = IO.popen(["/bin/ps", "-p", pid.to_s, "-o", "comm="], err: File::NULL, &:read).to_s
-          comm.include?("gvproxy")
+        # Each machine has its own gvproxy, and its command line names this
+        # machine's socket. Matching on that, rather than on the process
+        # name, guards against a reused pid and never touches another
+        # machine's gvproxy.
+        def this_machines_gvproxy?(pid)
+          args = IO.popen(["/bin/ps", "-p", pid.to_s, "-o", "command="], err: File::NULL, &:read).to_s
+          args.include?(vfkit_socket_path)
         end
 
         def signal(pid, sig)
@@ -335,6 +342,17 @@ module VagrantPlugins
         BACKENDS.key?(name.to_sym)
       rescue NoMethodError
         false
+      end
+
+      # The backend a machine booted with, from its data dir, or nil.
+      def saved(data_dir)
+        path = Pathname.new(data_dir).join(BACKEND_FILE)
+        name = path.file? ? path.read.strip : ""
+        supported?(name) && !name.empty? ? name.to_sym : nil
+      end
+
+      def save(data_dir, name)
+        Pathname.new(data_dir).join(BACKEND_FILE).write(name.to_s)
       end
 
       def build(name, driver, config)

@@ -75,6 +75,7 @@ module VagrantPlugins
       def pid_path         = @data_dir.join("vfkit.pid")
       def log_path         = @data_dir.join("vfkit.log")
       def console_log_path = @data_dir.join("console.log")
+      def network_path     = @data_dir.join(Network::BACKEND_FILE)
 
       def disks
         Dir.glob(@data_dir.join("disk*.img").to_s).sort_by { |p| p[/disk(\d+)\.img\z/, 1].to_i }
@@ -90,9 +91,20 @@ module VagrantPlugins
         mac_path.file? ? mac_path.read.strip : nil
       end
 
+      # The backend the Vagrantfile asks for; used to boot.
       def network(config = @machine.provider_config)
         backend = config&.network || :nat
         Network.build(backend, self, config)
+      end
+
+      # The backend this machine booted with, saved in its data dir when it
+      # started. Everything after boot (finding the guest, ssh_info, halt,
+      # destroy) uses it, so changing vz.network while the machine runs
+      # can't strand the old backend's helper. Falls back to the
+      # Vagrantfile's backend for a machine that never booted.
+      def active_network(config = @machine.provider_config)
+        saved = Network.saved(@data_dir)
+        saved ? Network.build(saved, self, config) : network(config)
       end
 
       # -- state ---------------------------------------------------------------
@@ -126,17 +138,20 @@ module VagrantPlugins
       end
 
       def discover_ip(port: 22)
-        network.discover_ip(port: port)
+        active_network.discover_ip(port: port)
       end
 
       def ssh_info(guest_port: 22)
-        network.ssh_info(guest_port: guest_port)
+        active_network.ssh_info(guest_port: guest_port)
       end
 
       # -- lifecycle -----------------------------------------------------------
 
       def start(config, shares: [])
+        # A helper left by the previous boot, possibly of another backend.
+        active_network(config).stop
         net = network(config)
+        Network.save(@data_dir, net.name)
         net.start
 
         cmd = VfkitCommand.build(
@@ -203,15 +218,15 @@ module VagrantPlugins
           end
         end
       ensure
-        network.stop
+        active_network.stop
         cleanup_runtime_files
       end
 
       def destroy
         stop(force: true)
-        network.destroy
+        active_network.destroy
         disks.each { |d| FileUtils.rm_f(d) }
-        [efi_store_path, mac_path, ip_path, log_path, console_log_path].each { |p| FileUtils.rm_f(p) }
+        [efi_store_path, mac_path, ip_path, log_path, console_log_path, network_path].each { |p| FileUtils.rm_f(p) }
       end
 
       def log_tail(lines = 20)
