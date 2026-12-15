@@ -66,13 +66,21 @@ module VagrantPlugins
         end
       end
 
-      # { old host port => host port this machine used last time }, so that
-      # a machine keeps its ports across halt and up, matched by id.
-      def remap(configured, previous)
+      # Puts back the host ports this machine used last time, matched by id,
+      # into config.vm.networks, so a machine keeps its ports across halt and
+      # up. Only for ports with auto_correct, whose host port Vagrant may
+      # have moved; a port without it keeps the host port the Vagrantfile
+      # gives. Changes the options in place, as HandleForwardedPortCollisions
+      # does when it moves a port. Vagrant's own port_collision_remap is no
+      # use here: it changes which port is checked, but leaves the
+      # configured one in place when the checked one is free.
+      def restore_previous(networks, previous)
         by_id = previous.to_h { |port| [port[:id].to_s, port[:host].to_i] }
-        configured.each_with_object({}) do |port, map|
-          old = by_id[port[:id]]
-          map[port[:host]] = old if old && old != port[:host]
+        networks.each do |type, options|
+          next unless type == :forwarded_port && options[:auto_correct]
+
+          old = by_id[options[:id].to_s]
+          options[:host] = old if old && old.positive?
         end
       end
 

@@ -64,11 +64,21 @@ class ForwardedPortsTest < Minitest::Test
     refute reserved.key?(5353), "Vagrant only checks TCP ports"
   end
 
-  def test_remap_gives_a_machine_its_previous_ports_back
-    configured = Ports.from_config(NETWORKS)
-    previous = [{ id: "ssh", host: 2200 }, { id: "tcp8080", host: 8080 }]
-    assert_equal({ 2222 => 2200 }, Ports.remap(configured, previous))
-    assert_equal({}, Ports.remap(configured, []))
+  def test_restore_previous_gives_auto_correct_ports_their_previous_host_port
+    networks = [
+      [:forwarded_port, { guest: 22, host: 2222, id: "ssh", auto_correct: true }],
+      [:forwarded_port, { guest: 80, host: 8080, id: "tcp8080" }],
+      [:forwarded_port, { guest: 3000, host: 3000, id: "tcp3000", auto_correct: true }]
+    ]
+    previous = [{ id: "ssh", host: 2200 }, { id: "tcp8080", host: 18080 }]
+    Ports.restore_previous(networks, previous)
+    assert_equal [2200, 8080, 3000], networks.map { |_, options| options[:host] }
+  end
+
+  def test_restore_previous_without_a_previous_boot_changes_nothing
+    networks = [[:forwarded_port, { guest: 22, host: 2222, id: "ssh", auto_correct: true }]]
+    Ports.restore_previous(networks, [])
+    assert_equal 2222, networks[0][1][:host]
   end
 
   def test_in_use_when_something_listens

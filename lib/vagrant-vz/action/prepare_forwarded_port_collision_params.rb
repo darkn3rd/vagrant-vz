@@ -12,8 +12,9 @@ module VagrantPlugins
       #   project or any other Vagrant knows of (its global machine index).
       #   A halted machine keeps its ports reserved, as VirtualBox's do, so
       #   it can come back up on them.
-      # - The host ports this machine used last time, so `auto_correct`
-      #   ports such as SSH's stay the same across halt and up.
+      # - The host ports this machine used last time, put back into its
+      #   config, so `auto_correct` ports such as SSH's stay the same across
+      #   halt and up (or move on, if something else has taken them since).
       #
       # It replaces Vagrant's check of whether a host port is taken, which
       # is wrong on macOS 26 (see ForwardedPorts.in_use?).
@@ -27,12 +28,9 @@ module VagrantPlugins
 
         def call(env)
           machine = env[:machine]
-          configured = ForwardedPorts.from_config(machine.config.vm.networks,
-                                                  ssh_guest_port: machine.config.ssh.guest_port)
-
           env[:port_collision_extra_in_use] = ForwardedPorts.reserved(other_machines_ports(machine))
-          env[:port_collision_remap]        = ForwardedPorts.remap(configured,
-                                                                   ForwardedPorts.load(machine.data_dir))
+          ForwardedPorts.restore_previous(machine.config.vm.networks,
+                                          ForwardedPorts.load(machine.data_dir))
           env[:port_collision_repair]       = true
           env[:port_collision_port_check]   = ForwardedPorts.method(:in_use?)
           @app.call(env)
