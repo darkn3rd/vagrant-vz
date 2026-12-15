@@ -42,6 +42,26 @@ module VagrantPlugins
       class IPNotFound < VZError
         error_key(:ip_not_found)
       end
+
+      class GvproxyNotFound < VZError
+        error_key(:gvproxy_not_found)
+      end
+
+      class GvproxyStartFailed < VZError
+        error_key(:gvproxy_start_failed)
+      end
+
+      class GvproxyStopped < VZError
+        error_key(:gvproxy_stopped)
+      end
+
+      class GvproxyNoLease < VZError
+        error_key(:gvproxy_no_lease)
+      end
+
+      class ForwardPortFailed < VZError
+        error_key(:forward_port_failed)
+      end
     end
   end
 end

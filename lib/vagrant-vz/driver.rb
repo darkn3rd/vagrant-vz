@@ -9,6 +9,9 @@ require "tmpdir"
 require "digest"
 
 require_relative "dhcp_leases"
+require_relative "forwarded_ports"
+require_relative "network"
+require_relative "unix_http"
 require_relative "vfkit_command"
 
 module VagrantPlugins
@@ -73,6 +76,7 @@ module VagrantPlugins
       def pid_path         = @data_dir.join("vfkit.pid")
       def log_path         = @data_dir.join("vfkit.log")
       def console_log_path = @data_dir.join("console.log")
+      def network_path     = @data_dir.join(Network::BACKEND_FILE)
 
       def disks
         Dir.glob(@data_dir.join("disk*.img").to_s).sort_by { |p| p[/disk(\d+)\.img\z/, 1].to_i }
@@ -88,6 +92,22 @@ module VagrantPlugins
         mac_path.file? ? mac_path.read.strip : nil
       end
 
+      # The backend the Vagrantfile asks for; used to boot.
+      def network(config = @machine.provider_config)
+        backend = config&.network || :nat
+        Network.build(backend, self, config)
+      end
+
+      # The backend this machine booted with, saved in its data dir when it
+      # started. Everything after boot (finding the guest, ssh_info, halt,
+      # destroy) uses it, so changing vz.network while the machine runs
+      # can't strand the old backend's helper. Falls back to the
+      # Vagrantfile's backend for a machine that never booted.
+      def active_network(config = @machine.provider_config)
+        saved = Network.saved(@data_dir)
+        saved ? Network.build(saved, self, config) : network(config)
+      end
+
       # -- state ---------------------------------------------------------------
 
       def created?
@@ -99,6 +119,12 @@ module VagrantPlugins
 
         pid = running_pid
         unless pid
+          # vfkit is gone: the guest powered itself off, `vagrant halt`
+          # shut it down gracefully, or it crashed. Its network helper has
+          # nothing left to serve. This runs on every state query, so the
+          # backend's stop only does real work when its helper's pid file
+          # is still there.
+          active_network.stop
           cleanup_runtime_files
           return :stopped
         end
@@ -118,36 +144,42 @@ module VagrantPlugins
         discover_ip(port: port)
       end
 
-      # Several addresses can point at the same MAC: an early lease from the
-      # firmware or initramfs, then the one the booted OS asked for. The live
-      # one is whichever answers on the SSH port. ARP entries come first since
-      # they reflect current traffic.
       def discover_ip(port: 22)
-        mac = mac_address
-        return nil unless mac
+        active_network.discover_ip(port: port)
+      end
 
-        candidates = (DhcpLeases.find_ips_in_arp(mac, arp_table) + DhcpLeases.find_ips(mac)).uniq
-        ip = candidates.find { |candidate| port_open?(candidate, port) }
-        ip_path.write(ip) if ip
-        ip
+      def ssh_info(guest_port: 22)
+        active_network.ssh_info(guest_port: guest_port)
+      end
+
+      def forward_ports(ports)
+        active_network.forward_ports(ports)
       end
 
       # -- lifecycle -----------------------------------------------------------
 
       def start(config, shares: [])
+        # A helper left by the previous boot, possibly of another backend.
+        active_network(config).stop
+        net = network(config)
+        Network.save(@data_dir, net.name)
+        net.start
+
         cmd = VfkitCommand.build(
-          vfkit:       config.vfkit_path,
-          cpus:        config.cpus,
-          memory:      config.memory,
-          efi_store:   efi_store_path,
-          disks:       disks,
-          mac:         mac_address,
-          rest_socket: socket_path,
-          console_log: console_log_path,
-          shares:      shares,
-          rosetta:     config.rosetta || nil,
-          gui:         config.gui,
-          extra_args:  config.extra_args
+          vfkit:           config.vfkit_path,
+          cpus:            config.cpus,
+          memory:          config.memory,
+          efi_store:       efi_store_path,
+          disks:           disks,
+          mac:             mac_address,
+          net_device:      net.vfkit_device(mac_address),
+          rest_socket:     socket_path,
+          console_log:     console_log_path,
+          shares:          shares,
+          rosetta:         config.rosetta || nil,
+          rosetta_install: config.rosetta_install,
+          gui:             config.gui,
+          extra_args:      config.extra_args
         )
         @logger.info("Starting vfkit: #{cmd.inspect}")
 
@@ -167,9 +199,14 @@ module VagrantPlugins
         wait_until_started(pid)
         pid
       rescue VfkitCommand::NoBootDisk
+        net&.stop
         raise Errors::MachineDiskMissing, path: disk_path(0).to_s
       rescue Errno::ENOENT
+        net&.stop
         raise Errors::VfkitNotFound, path: config.vfkit_path
+      rescue StandardError
+        net&.stop
+        raise
       end
 
       # Asks Virtualization.framework to stop the VM: "Stop" sends the guest a
@@ -177,28 +214,31 @@ module VagrantPlugins
       # if the REST endpoint is unreachable or vfkit does not exit.
       def stop(force: false)
         pid = running_pid
-        return unless pid
+        if pid
+          @cached_state = nil
+          begin
+            rest_request("POST", "/vm/state", { state: force ? "HardStop" : "Stop" })
+          rescue StandardError => e
+            @logger.warn("REST stop failed (#{e.message}); signalling vfkit")
+            signal(pid, "TERM")
+          end
 
-        @cached_state = nil
-        begin
-          rest_request("POST", "/vm/state", { state: force ? "HardStop" : "Stop" })
-        rescue StandardError => e
-          @logger.warn("REST stop failed (#{e.message}); signalling vfkit")
-          signal(pid, "TERM")
-        end
-
-        unless wait_for_exit(pid, STOP_TIMEOUT)
-          signal(pid, "TERM")
-          signal(pid, "KILL") unless wait_for_exit(pid, 5)
+          unless wait_for_exit(pid, STOP_TIMEOUT)
+            signal(pid, "TERM")
+            signal(pid, "KILL") unless wait_for_exit(pid, 5)
+          end
         end
       ensure
+        active_network.stop
         cleanup_runtime_files
       end
 
       def destroy
         stop(force: true)
+        active_network.destroy
+        ForwardedPorts.delete(@data_dir)
         disks.each { |d| FileUtils.rm_f(d) }
-        [efi_store_path, mac_path, ip_path, log_path, console_log_path].each { |p| FileUtils.rm_f(p) }
+        [efi_store_path, mac_path, ip_path, log_path, console_log_path, network_path].each { |p| FileUtils.rm_f(p) }
       end
 
       def log_tail(lines = 20)
@@ -272,16 +312,6 @@ module VagrantPlugins
         @cached_state = nil
       end
 
-      def port_open?(ip, port)
-        system(NC, "-z", "-G", "2", ip, port.to_s, out: File::NULL, err: File::NULL)
-      end
-
-      def arp_table
-        IO.popen(["/usr/sbin/arp", "-an"], err: File::NULL, &:read)
-      rescue StandardError
-        ""
-      end
-
       # Vagrant asks for the state many times a second while it waits for
       # SSH, so a reply is reused for STATE_TTL seconds.
       def rest_state
@@ -298,37 +328,9 @@ module VagrantPlugins
         nil
       end
 
-      # Minimal HTTP/1.1 over vfkit's unix socket.
+      # vfkit's REST API, over its unix socket.
       def rest_request(method, path, body = nil)
-        payload = body ? JSON.dump(body) : ""
-        response = Timeout.timeout(5) do
-          UNIXSocket.open(socket_path) do |sock|
-            sock.write("#{method} #{path} HTTP/1.1\r\nHost: localhost\r\n" \
-                       "Content-Type: application/json\r\nContent-Length: #{payload.bytesize}\r\n" \
-                       "Connection: close\r\n\r\n#{payload}")
-            sock.read
-          end
-        end
-
-        head, resp_body = response.split("\r\n\r\n", 2)
-        status = head.to_s[%r{\AHTTP/1\.\d (\d{3})}, 1].to_i
-        resp_body = dechunk(resp_body.to_s) if head =~ /^transfer-encoding:\s*chunked/i
-        raise "vfkit returned HTTP #{status}: #{resp_body}" unless (200..299).cover?(status)
-
-        resp_body
-      end
-
-      def dechunk(body)
-        out = +""
-        until body.empty?
-          size_line, body = body.split("\r\n", 2)
-          size = size_line.to_i(16)
-          break if size.zero? || body.nil?
-
-          out << body.byteslice(0, size)
-          body = body.byteslice(size + 2..) || ""
-        end
-        out
+        UnixHttp.request(socket_path, method, path, body)
       end
     end
   end

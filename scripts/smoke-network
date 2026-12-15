@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+#
+# smoke-network - check vz.network = :gvproxy and :nat end to end
+#
+# Builds the gem from this checkout and installs it into a throwaway
+# VAGRANT_HOME (your own Vagrant and plugins are untouched; boxes are shared
+# read-only through a symlink), then boots a two-machine project and checks:
+#
+#   gvproxy  each machine gets its own SSH port; a forwarded port works from
+#            the host and from the other machine through 192.168.127.254; a
+#            taken host port stops `vagrant up` with Vagrant's collision
+#            error; a machine keeps its SSH port across halt and up; a
+#            graceful halt stops its gvproxy; switching vz.network to :nat
+#            while a machine runs still stops its gvproxy on halt
+#   nat      boots, SSH works through nc, and forwarded ports get a warning
+#
+# and that destroy leaves no vfkit or gvproxy behind. Run it from a terminal
+# app allowed under Local Network (the :nat part needs it). It uses a vz box
+# you already have, so it needs no internet.
+#
+#   scripts/smoke-network
+#   BOX=hako/ubuntu-26.04-docker scripts/smoke-network
+#
+# Exit status is 1 if any check fails.
+
+set -uo pipefail
+
+readonly BOX=${BOX:-hako/ubuntu-26.04-docker}
+REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+readonly REPO_DIR
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/vz-smoke-network.XXXXXX")
+readonly WORK
+export VAGRANT_HOME=$WORK/vagrant-home
+readonly PROJECT=$WORK/project
+
+GREEN="" RED="" RESET=""
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
+  GREEN=$'\033[32m' RED=$'\033[31m' RESET=$'\033[0m'
+fi
+failures=0
+ok() { printf '  %s✓%s %s\n' "$GREEN" "$RESET" "$1"; }
+bad() { printf '  %s✗%s %s\n' "$RED" "$RESET" "$1"; failures=$((failures + 1)); }
+step() { printf '\n== %s\n' "$1"; }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+
+vg() { (cd "$PROJECT" && vagrant "$@"); }
+ssh_port() { vg ssh-config "$1" 2>/dev/null | awk '$1 == "Port" { print $2 }'; }
+gvproxy_running() { [[ -f $PROJECT/.vagrant/machines/$1/vz/gvproxy.pid ]] &&
+  kill -0 "$(cat "$PROJECT/.vagrant/machines/$1/vz/gvproxy.pid")" 2>/dev/null; }
+LISTENER=""
+
+cleanup() {
+  [[ -n $LISTENER ]] && kill "$LISTENER" 2>/dev/null
+  if [[ -d $PROJECT/.vagrant ]]; then
+    vg destroy -f >/dev/null 2>&1
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+step "Install the plugin from this checkout into $VAGRANT_HOME"
+mkdir -p "$VAGRANT_HOME" "$PROJECT"
+ln -s "$HOME/.vagrant.d/boxes" "$VAGRANT_HOME/boxes"
+(cd "$REPO_DIR" && make -s build >/dev/null) || { echo "gem build failed"; exit 1; }
+GEM=$(ls -t "$REPO_DIR"/pkg/vagrant-vz-*.gem | head -1)
+vagrant plugin install "$GEM" >/dev/null || { echo "plugin install failed"; exit 1; }
+vagrant box list | grep -q "^$BOX .*(vz," || { echo "no vz box $BOX; set BOX"; exit 1; }
+ok "$(basename "$GEM") installed; box $BOX"
+
+cat >"$PROJECT/Vagrantfile" <<EOF
+Vagrant.configure("2") do |config|
+  config.vm.box = "$BOX"
+  config.vm.box_check_update = false
+  config.vm.synced_folder ".", "/vagrant", disabled: true
+  config.vm.provider :vz do |vz|
+    vz.network = (ENV["NET"] || "gvproxy").to_sym
+    vz.memory = 1024
+  end
+  config.vm.define "a"
+  config.vm.define "b" do |b|
+    b.vm.network "forwarded_port", guest: 8000, host: 18080
+  end
+end
+EOF
+
+step "gvproxy: two machines"
+vg up >"$WORK/up.log" 2>&1 || { bad "vagrant up failed:"; tail -20 "$WORK/up.log"; }
+A_PORT=$(ssh_port a) B_PORT=$(ssh_port b)
+check "a and b have their own SSH ports (a=$A_PORT, b=$B_PORT)" \
+  '[[ -n $A_PORT && -n $B_PORT && $A_PORT != "$B_PORT" ]]'
+check "SSH to a" 'vg ssh a -c true >/dev/null 2>&1'
+check "a's address is on gvproxy's network" \
+  'vg ssh a -c "ip -4 -br addr" 2>/dev/null | grep -q "192\.168\.127\."'
+vg ssh b -c 'nohup python3 -m http.server 8000 >/dev/null 2>&1 & sleep 1' >/dev/null 2>&1
+check "host reaches b's forwarded port 18080" \
+  '[[ $(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:18080/) == 200 ]]'
+check "a reaches b through the host (192.168.127.254:18080)" \
+  '[[ $(vg ssh a -c "curl -s -o /dev/null -w %{http_code} http://192.168.127.254:18080/" 2>/dev/null) == 200 ]]'
+if vg ssh a -c 'curl -s -o /dev/null -m 10 https://example.com' >/dev/null 2>&1; then
+  ok "a reaches the internet"
+else
+  echo "  - a could not reach the internet (fine if this Mac is offline)"
+fi
+
+step "gvproxy: a taken host port"
+vg halt b >/dev/null 2>&1
+python3 -m http.server 18080 --bind 0.0.0.0 >/dev/null 2>&1 &
+LISTENER=$!
+sleep 1
+vg up b >"$WORK/collision.log" 2>&1
+check "vagrant up b stops on the taken port 18080" \
+  'grep -q "18080 is already in use" "$WORK/collision.log"'
+kill "$LISTENER" 2>/dev/null
+LISTENER=""
+sleep 1
+vg up b >/dev/null 2>&1
+check "b keeps its SSH port across halt and up ($B_PORT)" '[[ $(ssh_port b) == "$B_PORT" ]]'
+
+step "gvproxy: halting"
+check "a's gvproxy is running" 'gvproxy_running a'
+vg halt a >/dev/null 2>&1
+check "a graceful halt stops a's gvproxy" '! gvproxy_running a'
+check "b's gvproxy is still running" 'gvproxy_running b'
+NET=nat vg halt b >/dev/null 2>&1
+check "halt with vz.network switched to :nat still stops b's gvproxy" '! gvproxy_running b'
+vg destroy -f >/dev/null 2>&1
+
+step "nat"
+NET=nat vg up b >"$WORK/nat.log" 2>&1 || { bad "vagrant up b (nat) failed:"; tail -20 "$WORK/nat.log"; }
+check "SSH to b over Apple's NAT" 'NET=nat vg ssh b -c true >/dev/null 2>&1'
+check "b's address is on Apple's NAT" \
+  'NET=nat vg ssh b -c "ip -4 -br addr" 2>/dev/null | grep -q "192\.168\.64\."'
+check "forwarded_port gets the 'ignored with Apple's NAT' warning" \
+  'grep -q "ignored with Apple" "$WORK/nat.log"'
+NET=nat vg destroy -f >/dev/null 2>&1
+
+step "Leftovers"
+check "no vfkit or gvproxy from this run" \
+  '! ps -axo command= | grep -E "[v]fkit|[g]vproxy" | grep -q "$PROJECT\|vagrant-vz-gv"'
+
+echo
+if ((failures == 0)); then echo "PASS"; else echo "FAIL: $failures check(s)"; fi
+((failures == 0))

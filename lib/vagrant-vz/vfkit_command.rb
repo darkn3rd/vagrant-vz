@@ -20,8 +20,9 @@ module VagrantPlugins
       end
 
       # opts:
-      #   :vfkit, :cpus, :memory, :efi_store, :disks, :mac, :rest_socket,
-      #   :console_log, :shares ([{tag:, path:}]), :rosetta (tag or nil),
+      #   :vfkit, :cpus, :memory, :efi_store, :disks, :mac, :net_device,
+      #   :rest_socket, :console_log, :shares ([{tag:, path:}]),
+      #   :rosetta (tag or nil), :rosetta_install (bool, default true),
       #   :gui (bool), :extra_args
       def build(opts)
         raise NoBootDisk, "no disks to boot from" if Array(opts.fetch(:disks)).empty?
@@ -39,7 +40,8 @@ module VagrantPlugins
           args += ["--device", "virtio-blk,path=#{safe(disk)}"]
         end
 
-        args += ["--device", "virtio-net,nat,mac=#{opts.fetch(:mac)}"]
+        net_device = opts[:net_device] || "virtio-net,nat,mac=#{opts.fetch(:mac)}"
+        args += ["--device", net_device]
         args += ["--device", "virtio-rng"]
         if opts[:console_log]
           args += ["--device", "virtio-serial,logFilePath=#{safe(opts[:console_log])}"]
@@ -49,7 +51,13 @@ module VagrantPlugins
           args += ["--device", "virtio-fs,sharedDir=#{safe(share[:path])},mountTag=#{share[:tag]}"]
         end
 
-        args += ["--device", "rosetta,mountTag=#{opts[:rosetta]}"] if opts[:rosetta]
+        # ",install" has macOS offer to install Rosetta when it is missing,
+        # instead of vfkit failing to start.
+        if opts[:rosetta]
+          rosetta = "rosetta,mountTag=#{opts[:rosetta]}"
+          rosetta += ",install" if opts.fetch(:rosetta_install, true)
+          args += ["--device", rosetta]
+        end
 
         if opts[:gui]
           args += [

@@ -11,6 +11,7 @@
 #   scripts/doctor
 #   NO_COLOR=1 scripts/doctor      # plain output
 #   VFKIT=/path/to/vfkit scripts/doctor
+#   GVPROXY=/path/to/gvproxy scripts/doctor
 #
 # Exit status is 1 if any check fails; warnings do not fail it.
 
@@ -25,6 +26,15 @@ readonly MIN_MACOS=13
 readonly MIN_VAGRANT=2.3
 # The same setting as vz.vfkit_path
 readonly VFKIT=${VFKIT:-vfkit}
+# The same setting as vz.gvproxy_path; empty searches like the provider
+readonly GVPROXY=${GVPROXY:-}
+# Where the provider looks for gvproxy when vz.gvproxy_path isn't set,
+# after PATH (Network::Gvproxy::KNOWN_PATHS)
+readonly GVPROXY_PATHS=(
+  /opt/homebrew/opt/podman/libexec/podman/gvproxy
+  /usr/local/opt/podman/libexec/podman/gvproxy
+  /opt/podman/bin/gvproxy
+)
 
 # Colour the marks and headings only on a terminal, and never when
 # NO_COLOR is set. Warnings are orange with 256 colours, else yellow.
@@ -203,6 +213,39 @@ check_tools() {
   fi
 }
 
+# gvproxy is only needed for vz.network = :gvproxy, so a missing one is a
+# warning. It's found the way the provider finds it.
+check_gvproxy() {
+  local PATH_TO="" CANDIDATE VERSION
+  section "gvproxy (optional, for vz.network = :gvproxy)"
+  if [[ -n $GVPROXY ]]; then
+    PATH_TO=$(command -v "$GVPROXY" 2>/dev/null)
+  else
+    PATH_TO=$(command -v gvproxy 2>/dev/null)
+    if [[ -z $PATH_TO ]]; then
+      for CANDIDATE in "${GVPROXY_PATHS[@]}"; do
+        if [[ -x $CANDIDATE ]]; then
+          PATH_TO=$CANDIDATE
+          break
+        fi
+      done
+    fi
+  fi
+
+  if [[ -z $PATH_TO ]]; then
+    warn "gvproxy not found; machines with vz.network = :gvproxy won't" \
+      "start (the default, Apple's NAT, doesn't need it)"
+    if [[ -n $GVPROXY ]]; then
+      fix "point GVPROXY and vz.gvproxy_path at an installed gvproxy"
+    else
+      fix "brew install podman   # provides gvproxy; only for vz.network = :gvproxy"
+    fi
+    return
+  fi
+  VERSION=$(version_of "$("$PATH_TO" -version 2>&1)")
+  ok "gvproxy ${VERSION:-(unknown version)} at $PATH_TO"
+}
+
 # Boxes the provider would accept: vz first, then libvirt, for this
 # Mac's architecture. Older boxes may not record an architecture.
 check_boxes() {
@@ -273,6 +316,7 @@ main() {
     check_vfkit
     check_vagrant
     check_tools
+    check_gvproxy
     check_boxes
     check_processes
   fi

@@ -1,0 +1,61 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Stands in for gvproxy in the unit tests. It takes gvproxy's -listen and
+# -listen-vfkit options, opens the same two sockets, and answers the two
+# API calls the plugin makes. Environment:
+#
+#   FAKE_GVPROXY_MODE    "exit": fail at once; "hang": never open sockets
+#   FAKE_GVPROXY_LEASES  JSON for GET /services/dhcp/leases ({ip => mac})
+#   FAKE_GVPROXY_BUSY    comma-separated host ports that expose refuses
+#   FAKE_GVPROXY_RECORD  file that gets one JSON line per expose request
+
+require "json"
+require "socket"
+
+api = vfkit = nil
+ARGV.each_cons(2) do |flag, value|
+  api   = value.delete_prefix("unix://") if flag == "-listen"
+  vfkit = value.delete_prefix("unixgram://") if flag == "-listen-vfkit"
+end
+
+case ENV.fetch("FAKE_GVPROXY_MODE", "")
+when "exit"
+  warn "fake gvproxy: cannot listen"
+  exit 1
+when "hang"
+  sleep
+end
+
+Signal.trap("TERM") { exit 0 }
+dgram = Socket.new(:UNIX, :DGRAM)
+dgram.bind(Socket.sockaddr_un(vfkit))
+server = UNIXServer.new(api)
+puts "fake gvproxy listening"
+$stdout.flush
+
+loop do
+  conn = server.accept
+  head = +""
+  head << conn.readpartial(4096) until head.include?("\r\n\r\n")
+  request, body = head.split("\r\n\r\n", 2)
+  length = request[/^content-length:\s*(\d+)/i, 1].to_i
+  body << conn.readpartial(4096) while body.bytesize < length
+  method, path = request.lines.first.split
+
+  status, reply = 200, ""
+  if method == "GET" && path == "/services/dhcp/leases"
+    reply = ENV.fetch("FAKE_GVPROXY_LEASES", "{}")
+  elsif method == "POST" && path == "/services/forwarder/expose"
+    port = JSON.parse(body)["local"].to_s.split(":").last
+    if ENV.fetch("FAKE_GVPROXY_BUSY", "").split(",").include?(port)
+      status, reply = 500, "listen tcp #{JSON.parse(body)["local"]}: bind: address already in use"
+    elsif (record = ENV["FAKE_GVPROXY_RECORD"])
+      File.open(record, "a") { |f| f.puts(body) }
+    end
+  else
+    status, reply = 404, "not found"
+  end
+  conn.write("HTTP/1.1 #{status} X\r\nContent-Length: #{reply.bytesize}\r\nConnection: close\r\n\r\n#{reply}")
+  conn.close
+end

@@ -32,6 +32,10 @@ run = "make smoke-libvirt"
 description = "Boot a native vz box (raw disk) with the installed plugin"
 run = "make smoke-raw"
 
+[tasks.smoke-network]
+description = "Boot two machines with gvproxy, then one with nat, using this checkout"
+run = "make smoke-network"
+
 [tasks.build]
 description = "Build the gem into pkg/"
 run = "make build"

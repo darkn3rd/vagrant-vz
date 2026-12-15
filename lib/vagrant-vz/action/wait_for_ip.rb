@@ -29,8 +29,9 @@ module VagrantPlugins
               raise Errors::VfkitStartFailed, log: driver.log_tail
             end
             if Time.now > deadline
-              raise Errors::IPNotFound, mac: driver.mac_address, timeout: timeout,
-                                        console: driver.console_log_path.to_s
+              error = driver.active_network.name == :gvproxy ? Errors::GvproxyNoLease : Errors::IPNotFound
+              raise error, mac: driver.mac_address, timeout: timeout,
+                           console: driver.console_log_path.to_s
             end
 
             sleep 2
