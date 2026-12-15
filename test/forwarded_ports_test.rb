@@ -70,4 +70,21 @@ class ForwardedPortsTest < Minitest::Test
     assert_equal({ 2222 => 2200 }, Ports.remap(configured, previous))
     assert_equal({}, Ports.remap(configured, []))
   end
+
+  def test_in_use_when_something_listens
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    assert Ports.in_use?("127.0.0.1", port)
+    assert Ports.in_use?(nil, port)
+  ensure
+    server&.close
+  end
+
+  def test_not_in_use_when_nothing_listens
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.addr[1]
+    server.close
+    refute Ports.in_use?("127.0.0.1", port)
+    refute Ports.in_use?(nil, port)
+  end
 end

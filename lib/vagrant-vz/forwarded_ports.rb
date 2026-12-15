@@ -4,6 +4,7 @@ require "fileutils"
 require "json"
 require "pathname"
 require "set"
+require "socket"
 
 module VagrantPlugins
   module VZ
@@ -73,6 +74,24 @@ module VagrantPlugins
           old = by_id[port[:id]]
           map[port[:host]] = old if old && old != port[:host]
         end
+      end
+
+      CONNECT_TIMEOUT = 0.5
+
+      # Whether something on the host accepts connections on host_ip:port
+      # (every interface when host_ip is nil), for Vagrant's
+      # HandleForwardedPortCollisions to use in place of its own check.
+      #
+      # Vagrant's check calls Socket.tcp with connect_timeout, which in the
+      # Ruby 3.3 bundled with Vagrant 2.4.9 reports a refused connection as
+      # a successful one on macOS 26, so every port looks taken. A plain
+      # connect with a timeout gets it right.
+      def in_use?(host_ip, port)
+        TCPSocket.new(host_ip || "0.0.0.0", port, connect_timeout: CONNECT_TIMEOUT).close
+        true
+      rescue Errno::ECONNREFUSED, Errno::ETIMEDOUT, Errno::EHOSTUNREACH, Errno::ENETUNREACH,
+             Errno::EADDRNOTAVAIL, Errno::EACCES, Errno::ENOTCONN, Errno::EALREADY, IO::TimeoutError
+        false
       end
 
       # "127.0.0.1:2222" as gvproxy's forwarder API wants the host side.

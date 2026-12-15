@@ -15,6 +15,9 @@ module VagrantPlugins
       # - The host ports this machine used last time, so `auto_correct`
       #   ports such as SSH's stay the same across halt and up.
       #
+      # It replaces Vagrant's check of whether a host port is taken, which
+      # is wrong on macOS 26 (see ForwardedPorts.in_use?).
+      #
       # It also turns on repair, so ports with `auto_correct: true` (SSH's
       # always has it) move to a free port in config.vm.usable_port_range.
       class PrepareForwardedPortCollisionParams
@@ -31,6 +34,7 @@ module VagrantPlugins
           env[:port_collision_remap]        = ForwardedPorts.remap(configured,
                                                                    ForwardedPorts.load(machine.data_dir))
           env[:port_collision_repair]       = true
+          env[:port_collision_port_check]   = ForwardedPorts.method(:in_use?)
           @app.call(env)
         end
 
