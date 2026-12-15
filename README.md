@@ -25,13 +25,15 @@ architecture (arm64 or amd64), and `vz.rosetta` is rejected on Intel.
 
 Tested on:
 
-| Mac | macOS | vfkit | Vagrant | vagrant-vz | What was run |
+| Mac | macOS | vfkit | Vagrant (its Ruby) | vagrant-vz | What was run |
 | --- | --- | --- | --- | --- | --- |
-| Intel | 26.6.2 | 0.6.4 | 2.4.9 | 0.1.1 | `make smoke-libvirt` and `make smoke-raw` pass with the amd64 `hako/ubuntu-26.04` box |
-| Apple Silicon | not recorded | not recorded | not recorded | earlier versions | where the provider was developed; 0.1.1 has not been run there yet |
+| Apple Silicon | 26.7.3 | 0.6.4 | 2.4.9 (3.3.8) | 0.1.1 | `make smoke-libvirt` and `make smoke-raw` pass with the arm64 `hako/ubuntu-26.04` box; `make smoke-network` passes with `hako/ubuntu-26.04-docker` and gvproxy 0.9.0 |
+| Intel | 26.6.2 | 0.6.4 | 2.4.9 (not recorded) | 0.1.1 | `make smoke-libvirt` and `make smoke-raw` pass with the amd64 `hako/ubuntu-26.04` box; before `vz.network`, so `make smoke-network` has not been run |
 
 macOS 13 is the documented minimum, but only the versions in this table have been
-run. Add a row when you test another Mac.
+run. Add a row when you test another Mac. Vagrant runs plugins on the Ruby it
+bundles, which `/opt/vagrant/embedded/bin/ruby -v` shows; it matters because
+some bugs are in that Ruby rather than in Vagrant or the plugin.
 
 ## Install
 
