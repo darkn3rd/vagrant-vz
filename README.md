@@ -17,8 +17,9 @@ as with VirtualBox. Host folders are shared with virtio-fs.
 - vfkit: `brew install vfkit`
 - qemu-img, only to use boxes whose disks are not raw (for example `libvirt`
   boxes): `brew install qemu`
-- gvproxy, only for `vz.network = :gvproxy`: it comes with Podman,
-  `brew install podman` (see [gvproxy](#gvproxy))
+- gvproxy, only for `vz.network = :gvproxy`:
+  `brew install darkn3rd/vm-tools/gvproxy`, or Podman, which includes it (see
+  [gvproxy](#gvproxy))
 
 Both Apple Silicon and Intel Macs are supported. A box must match the Mac's
 architecture (arm64 or amd64), and `vz.rosetta` is rejected on Intel.
@@ -41,13 +42,18 @@ some bugs are in that Ruby rather than in Vagrant or the plugin.
 vagrant plugin install vagrant-vz
 ```
 
-From a checkout, build the gem and install that instead:
+This installs 0.1.1, the newest release. The `network`, `gvproxy_path` and
+`rosetta_install` options, and with them forwarded ports, are newer than that.
+To use them before the next release, install from a checkout:
 
 ```bash
+git clone https://github.com/darkn3rd/vagrant-vz.git
+cd vagrant-vz
 make install
 ```
 
-Then check that this Mac is ready:
+A checkout also has a script that checks whether this Mac is ready. The
+installed plugin doesn't include it:
 
 ```bash
 scripts/doctor
@@ -55,9 +61,12 @@ scripts/doctor
 
 ## Usage
 
+Save this as `Vagrantfile` in a new folder:
+
 ```ruby
 Vagrant.configure("2") do |config|
-  config.vm.box = "hako/ubuntu-26.04"
+  config.vm.box     = "hako/ubuntu-26.04"
+  config.vm.box_url = "https://darkn3rd.github.io/hako/ubuntu-26.04.json"
 
   config.vm.provider :vz do |vz|
     vz.cpus      = 4
@@ -73,6 +82,10 @@ vagrant ssh
 vagrant halt
 vagrant destroy
 ```
+
+The [hako](https://github.com/darkn3rd/hako) boxes aren't on the public Vagrant
+registry, so they need `box_url`. This one is a `libvirt` box, which needs
+qemu-img.
 
 Supported commands: `up`, `halt`, `reload`, `destroy`, `ssh`, `ssh-config`,
 `provision`, `status`.
@@ -139,7 +152,7 @@ into is chosen with `vz.network`:
 | Guest reaches services on the host | `192.168.64.1:<port>` | `192.168.127.254:<port>` (`host.containers.internal`), the host's own `127.0.0.1` |
 | Needs macOS Local Network permission | yes, for the terminal app | no |
 | Needs root or special entitlements | no | no |
-| Extra software | none | gvproxy (`brew install podman`) |
+| Extra software | none | gvproxy (`brew install darkn3rd/vm-tools/gvproxy`) |
 
 Neither one needs root. Using vmnet.framework directly, as QEMU does, needs
 root or an entitlement Apple only grants on request, which is why tools such
@@ -233,11 +246,12 @@ config.vm.define "app" do |app|
 end
 ```
 
-gvproxy isn't usually on PATH: Podman keeps it in a libexec directory. The
+The simplest way to get gvproxy is `brew install darkn3rd/vm-tools/gvproxy`,
+which puts it on PATH. Podman includes it too, in a libexec directory. The
 plugin looks on PATH, then at `/opt/homebrew/opt/podman/libexec/podman/gvproxy`
 and `/usr/local/opt/podman/libexec/podman/gvproxy` (Homebrew's podman) and
-`/opt/podman/bin/gvproxy` (the podman.io installer). `brew install podman`
-is enough; Podman itself doesn't need to be set up or running. Set
+`/opt/podman/bin/gvproxy` (the podman.io installer). Podman itself doesn't need
+to be set up or running. Set
 `vz.gvproxy_path` to use another gvproxy, such as `gvproxy-darwin` from the
 [gvisor-tap-vsock releases](https://github.com/containers/gvisor-tap-vsock/releases).
 `scripts/doctor` shows which one it finds.
