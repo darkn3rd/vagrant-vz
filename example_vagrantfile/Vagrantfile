@@ -3,10 +3,6 @@
 # Vagrantfile; you only have to write the options you change.
 #
 #   vagrant up --provider vz
-#
-# network, gvproxy_path and rosetta_install are newer than vagrant-vz 0.1.1.
-# With that version, remove them, or install the plugin from a checkout with
-# `make install`.
 
 Vagrant.configure("2") do |config|
   # A box built for this Mac's architecture: a native "vz" box (raw disk) or

@@ -42,9 +42,7 @@ some bugs are in that Ruby rather than in Vagrant or the plugin.
 vagrant plugin install vagrant-vz
 ```
 
-This installs 0.1.1, the newest release. The `network`, `gvproxy_path` and
-`rosetta_install` options, and with them forwarded ports, are newer than that.
-To use them before the next release, install from a checkout:
+To install the newest code instead, build the gem from a checkout:
 
 ```bash
 git clone https://github.com/darkn3rd/vagrant-vz.git
