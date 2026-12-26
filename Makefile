@@ -11,7 +11,7 @@ help:
 	@echo "make test            run the unit tests"
 	@echo "make smoke-libvirt   boot a libvirt box (qcow2 disk) with the installed plugin"
 	@echo "make smoke-raw       boot a native vz box (raw disk) with the installed plugin"
-	@echo "make smoke-network   boot two machines with gvproxy, then one with nat (this checkout)"
+	@echo "make smoke-network   boot two machines with gvproxy, then with nat (this checkout)"
 	@echo "make build           build $(GEM)"
 	@echo "make install         build, then install it into Vagrant"
 	@echo "make uninstall       remove the plugin from Vagrant"

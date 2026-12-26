@@ -21,6 +21,7 @@ module VagrantPlugins
 
       # opts:
       #   :vfkit, :cpus, :memory, :efi_store, :disks, :mac, :net_device,
+      #   :private_nics ([{socket:, mac:}], vmnet-helper's sockets),
       #   :rest_socket, :console_log, :shares ([{tag:, path:}]),
       #   :rosetta (tag or nil), :rosetta_install (bool, default true),
       #   :gui (bool), :extra_args
@@ -42,6 +43,9 @@ module VagrantPlugins
 
         net_device = opts[:net_device] || "virtio-net,nat,mac=#{opts.fetch(:mac)}"
         args += ["--device", net_device]
+        Array(opts[:private_nics]).each do |nic|
+          args += ["--device", "virtio-net,unixSocketPath=#{safe(nic[:socket])},mac=#{nic[:mac]}"]
+        end
         args += ["--device", "virtio-rng"]
         if opts[:console_log]
           args += ["--device", "virtio-serial,logFilePath=#{safe(opts[:console_log])}"]

@@ -10,6 +10,7 @@ module VagrantPlugins
 
       action_root = Pathname.new(File.expand_path("action", __dir__))
       autoload :Boot,       action_root.join("boot")
+      autoload :ConfigureNetworks, action_root.join("configure_networks")
       autoload :Destroy,    action_root.join("destroy")
       autoload :ForceHalt,  action_root.join("force_halt")
       autoload :ForwardPorts, action_root.join("forward_ports")
@@ -54,6 +55,7 @@ module VagrantPlugins
             b2.use SyncedFolders
             b2.use SetHostname
             b2.use ResizeDisk
+            b2.use ConfigureNetworks
             # Only backends that forward host ports (gvproxy) check them for
             # collisions; the rest of the start runs inside, so the ports
             # Vagrant leases stay reserved until they are forwarded.

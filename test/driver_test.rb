@@ -109,6 +109,71 @@ class DriverTest < Minitest::Test
     end
   end
 
+  # -- private networks -----------------------------------------------------------
+
+  def private_networks
+    %w[192.168.56.10 10.0.5.10].map { |ip| VagrantPlugins::VZ::PrivateNetwork.new(ip: ip) }
+  end
+
+  def start_helpers(data_dir)
+    private_networks.each_with_index.map do |network, index|
+      VagrantPlugins::VZ::VmnetHelper.new(data_dir, index).start(network, FAKE_VMNET_HELPER)
+    end
+  end
+
+  def test_state_stops_the_vmnet_helpers_once_vfkit_is_gone
+    with_machine(config(network: :nat)) do |driver, data_dir|
+      data_dir.join("disk0.img").write("")
+      pids = start_helpers(data_dir)
+      assert(pids.all? { |pid| alive?(pid) })
+      assert_includes data_dir.join("vmnet1.log").read, "--start-address 10.0.5.1 --end-address 10.0.5.254"
+
+      assert_equal :stopped, driver.state
+      refute(pids.any? { |pid| alive?(pid) })
+      assert_empty data_dir.glob("vmnet*.pid")
+    end
+  end
+
+  def test_destroy_stops_the_vmnet_helpers_and_removes_their_logs
+    with_machine(config(network: :nat)) do |driver, data_dir|
+      pids = start_helpers(data_dir)
+      driver.destroy
+      refute(pids.any? { |pid| alive?(pid) })
+      assert_empty data_dir.children
+    end
+  end
+
+  def test_a_failed_vfkit_start_stops_the_vmnet_helpers
+    cfg = config(vfkit_path: "/nonexistent/vfkit")
+    with_machine(cfg) do |driver, data_dir|
+      data_dir.join("disk0.img").write("")
+      assert_raises(Errors::VfkitNotFound) { driver.start(cfg, private_networks: private_networks) }
+      assert data_dir.join("vmnet1.log").exist?, "both helpers were started"
+      assert_empty data_dir.glob("*.pid")
+    end
+  end
+
+  def test_a_vmnet_helper_that_fails_reports_its_log_and_stops_gvproxy
+    with_env("FAKE_VMNET_HELPER_MODE" => "exit") do
+      with_machine do |driver, data_dir|
+        data_dir.join("disk0.img").write("")
+        error = assert_raises(Errors::VmnetHelperStartFailed) do
+          driver.start(config, private_networks: private_networks)
+        end
+        assert_includes error.extra_data[:log], "subnet in use"
+        assert_empty data_dir.glob("*.pid")
+      end
+    end
+  end
+
+  def test_missing_vmnet_helper
+    cfg = config(vmnet_helper_path: "/nonexistent")
+    with_machine(cfg) do |driver, data_dir|
+      assert_raises(Errors::VmnetHelperNotFound) { driver.start(cfg, private_networks: private_networks) }
+      assert_empty data_dir.glob("*.pid")
+    end
+  end
+
   # -- ssh_info ------------------------------------------------------------------
 
   def test_nat_ssh_info_uses_the_guest_address_through_nc

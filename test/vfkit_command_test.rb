@@ -60,6 +60,14 @@ class VfkitCommandTest < Minitest::Test
     refute_includes args, "virtio-net,nat,mac=52:54:00:12:34:56"
   end
 
+  def test_private_nics_follow_the_main_one
+    nics = [{ socket: "/tmp/v0.sock", mac: "52:54:00:00:00:01" }, { socket: "/tmp/v1.sock", mac: "52:54:00:00:00:02" }]
+    args = Cmd.build(base.merge(private_nics: nics))
+    assert_equal ["virtio-net,nat,mac=52:54:00:12:34:56",
+                  "virtio-net,unixSocketPath=/tmp/v0.sock,mac=52:54:00:00:00:01",
+                  "virtio-net,unixSocketPath=/tmp/v1.sock,mac=52:54:00:00:00:02"], args.grep(/\Avirtio-net/)
+  end
+
   def test_rejects_comma_paths
     assert_raises(ArgumentError) { Cmd.build(base.merge(disks: ["/a,b.img"])) }
   end

@@ -9,16 +9,18 @@ require "vagrant-vz/driver"
 # A throwaway machine (data dir, provider config, driver) for tests that
 # drive the network backends and the driver without Vagrant or a VM.
 module MachineHelpers
+  FAKE_VMNET_HELPER = File.expand_path("../fixtures/fake-vmnet-helper", __dir__)
   FAKE_GVPROXY = File.expand_path("../fixtures/fake-gvproxy", __dir__)
   MAC = "52:54:00:aa:bb:cc"
 
-  ProviderConfig = Struct.new(:network, :gvproxy_path, :vfkit_path, :cpus, :memory, :rosetta,
+  ProviderConfig = Struct.new(:network, :gvproxy_path, :vmnet_helper_path, :vfkit_path, :cpus, :memory, :rosetta,
                               :rosetta_install, :gui, :extra_args, keyword_init: true)
   Machine = Struct.new(:data_dir, :provider_config)
 
   def config(**overrides)
-    ProviderConfig.new(network: :gvproxy, gvproxy_path: FAKE_GVPROXY, vfkit_path: "vfkit", cpus: 1,
-                       memory: 512, rosetta: false, rosetta_install: true, gui: false, extra_args: [],
+    ProviderConfig.new(network: :gvproxy, gvproxy_path: FAKE_GVPROXY,
+                       vmnet_helper_path: FAKE_VMNET_HELPER, vfkit_path: "vfkit", cpus: 1, memory: 512,
+                       rosetta: false, rosetta_install: true, gui: false, extra_args: [],
                        **overrides)
   end
 
@@ -33,6 +35,7 @@ module MachineHelpers
         yield driver, data_dir
       ensure
         VagrantPlugins::VZ::Network::Gvproxy.new(driver, cfg).stop
+        VagrantPlugins::VZ::VmnetHelper.started(data_dir).each(&:stop)
       end
     end
   end

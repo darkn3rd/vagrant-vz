@@ -35,6 +35,12 @@ readonly GVPROXY_PATHS=(
   /usr/local/opt/podman/libexec/podman/gvproxy
   /opt/podman/bin/gvproxy
 )
+# The same for vmnet-helper (VmnetHelper::KNOWN_PATHS)
+readonly VMNET_HELPER_PATHS=(
+  /opt/homebrew/opt/vmnet-helper/libexec/vmnet-helper
+  /usr/local/opt/vmnet-helper/libexec/vmnet-helper
+  /opt/vmnet-helper/bin/vmnet-helper
+)
 
 # Colour the marks and headings only on a terminal, and never when
 # NO_COLOR is set. Warnings are orange with 256 colours, else yellow.
@@ -246,6 +252,32 @@ check_gvproxy() {
   ok "gvproxy ${VERSION:-(unknown version)} at $PATH_TO"
 }
 
+# vmnet-helper is only needed for private networks, which need macOS 26 to
+# work without root. It's found the way the provider finds it.
+check_vmnet_helper() {
+  local PATH_TO="" CANDIDATE VERSION
+  section "vmnet-helper (optional, for private_network)"
+  if ! version_ge "$(sw_vers -productVersion)" 26; then
+    note "skipped: private networks need macOS 26 or later"
+    return
+  fi
+  for CANDIDATE in "${VMNET_HELPER_PATHS[@]}"; do
+    if [[ -x $CANDIDATE ]]; then
+      PATH_TO=$CANDIDATE
+      break
+    fi
+  done
+  if [[ -z $PATH_TO ]]; then
+    warn "vmnet-helper not found; machines with a private_network won't start"
+    fix "brew tap nirs/vmnet-helper   # only for private_network"
+    fix "brew trust nirs/vmnet-helper"
+    fix "brew install vmnet-helper"
+    return
+  fi
+  VERSION=$(version_of "$("$PATH_TO" --version 2>&1)")
+  ok "vmnet-helper ${VERSION:-(unknown version)} at $PATH_TO"
+}
+
 # Boxes the provider would accept: vz first, then libvirt, for this
 # Mac's architecture. Older boxes may not record an architecture.
 check_boxes() {
@@ -317,6 +349,7 @@ main() {
     check_vagrant
     check_tools
     check_gvproxy
+    check_vmnet_helper
     check_boxes
     check_processes
   fi
