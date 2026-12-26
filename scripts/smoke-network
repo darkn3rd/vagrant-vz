@@ -13,8 +13,10 @@
 #            graceful halt stops its gvproxy; switching vz.network to :nat
 #            while a machine runs still stops its gvproxy on halt
 #   nat      boots, SSH works through nc, and forwarded ports get a warning
+#   both     the machines and the Mac reach each other on a private network,
+#            which needs vmnet-helper; halt stops its helper
 #
-# and that destroy leaves no vfkit or gvproxy behind. Run it from a terminal
+# and that destroy leaves no vfkit, gvproxy or vmnet-helper behind. Run it from a terminal
 # app allowed under Local Network (the :nat part needs it). It uses a vz box
 # you already have, so it needs no internet.
 #
@@ -45,8 +47,16 @@ check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 
 vg() { (cd "$PROJECT" && vagrant "$@"); }
 ssh_port() { vg ssh-config "$1" 2>/dev/null | awk '$1 == "Port" { print $2 }'; }
-gvproxy_running() { [[ -f $PROJECT/.vagrant/machines/$1/vz/gvproxy.pid ]] &&
-  kill -0 "$(cat "$PROJECT/.vagrant/machines/$1/vz/gvproxy.pid")" 2>/dev/null; }
+# helper_running MACHINE gvproxy|vmnet0
+helper_running() { [[ -f $PROJECT/.vagrant/machines/$1/vz/$2.pid ]] &&
+  kill -0 "$(cat "$PROJECT/.vagrant/machines/$1/vz/$2.pid")" 2>/dev/null; }
+serve_b() { vg ssh b -c 'nohup python3 -m http.server 8000 >/dev/null 2>&1 & sleep 1' >/dev/null 2>&1; }
+check_private_network() {
+  check "a reaches b at its private address" \
+    '[[ $(vg ssh a -c "curl -s -m 5 -o /dev/null -w %{http_code} http://192.168.77.12:8000/" 2>/dev/null) == 200 ]]'
+  check "so does the Mac" \
+    '[[ $(curl -s -m 5 -o /dev/null -w "%{http_code}" http://192.168.77.12:8000/) == 200 ]]'
+}
 LISTENER=""
 
 cleanup() {
@@ -76,9 +86,12 @@ Vagrant.configure("2") do |config|
     vz.network = (ENV["NET"] || "gvproxy").to_sym
     vz.memory = 1024
   end
-  config.vm.define "a"
+  config.vm.define "a" do |a|
+    a.vm.network "private_network", ip: "192.168.77.11"
+  end
   config.vm.define "b" do |b|
     b.vm.network "forwarded_port", guest: 8000, host: 18080
+    b.vm.network "private_network", ip: "192.168.77.12"
   end
 end
 EOF
@@ -91,11 +104,12 @@ check "a and b have their own SSH ports (a=$A_PORT, b=$B_PORT)" \
 check "SSH to a" 'vg ssh a -c true >/dev/null 2>&1'
 check "a's address is on gvproxy's network" \
   'vg ssh a -c "ip -4 -br addr" 2>/dev/null | grep -q "192\.168\.127\."'
-vg ssh b -c 'nohup python3 -m http.server 8000 >/dev/null 2>&1 & sleep 1' >/dev/null 2>&1
+serve_b
 check "host reaches b's forwarded port 18080" \
   '[[ $(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:18080/) == 200 ]]'
 check "a reaches b through the host (192.168.127.254:18080)" \
   '[[ $(vg ssh a -c "curl -s -o /dev/null -w %{http_code} http://192.168.127.254:18080/" 2>/dev/null) == 200 ]]'
+check_private_network
 if vg ssh a -c 'curl -s -o /dev/null -m 10 https://example.com' >/dev/null 2>&1; then
   ok "a reaches the internet"
 else
@@ -117,26 +131,29 @@ vg up b >/dev/null 2>&1
 check "b keeps its SSH port across halt and up ($B_PORT)" '[[ $(ssh_port b) == "$B_PORT" ]]'
 
 step "gvproxy: halting"
-check "a's gvproxy is running" 'gvproxy_running a'
+check "a's gvproxy and vmnet-helper are running" 'helper_running a gvproxy && helper_running a vmnet0'
 vg halt a >/dev/null 2>&1
-check "a graceful halt stops a's gvproxy" '! gvproxy_running a'
-check "b's gvproxy is still running" 'gvproxy_running b'
+check "a graceful halt stops both" '! helper_running a gvproxy && ! helper_running a vmnet0'
+check "b's are still running" 'helper_running b gvproxy && helper_running b vmnet0'
 NET=nat vg halt b >/dev/null 2>&1
-check "halt with vz.network switched to :nat still stops b's gvproxy" '! gvproxy_running b'
+check "halt with vz.network switched to :nat still stops b's" '! helper_running b gvproxy && ! helper_running b vmnet0'
 vg destroy -f >/dev/null 2>&1
 
 step "nat"
-NET=nat vg up b >"$WORK/nat.log" 2>&1 || { bad "vagrant up b (nat) failed:"; tail -20 "$WORK/nat.log"; }
+export NET=nat
+vg up >"$WORK/nat.log" 2>&1 || { bad "vagrant up (nat) failed:"; tail -20 "$WORK/nat.log"; }
 check "SSH to b over Apple's NAT" 'NET=nat vg ssh b -c true >/dev/null 2>&1'
 check "b's address is on Apple's NAT" \
   'NET=nat vg ssh b -c "ip -4 -br addr" 2>/dev/null | grep -q "192\.168\.64\."'
 check "forwarded_port gets the 'ignored with Apple's NAT' warning" \
   'grep -q "ignored with Apple" "$WORK/nat.log"'
+serve_b
+check_private_network
 NET=nat vg destroy -f >/dev/null 2>&1
 
 step "Leftovers"
-check "no vfkit or gvproxy from this run" \
-  '! ps -axo command= | grep -E "[v]fkit|[g]vproxy" | grep -q "$PROJECT\|vagrant-vz-gv"'
+check "no vfkit, gvproxy or vmnet-helper from this run" \
+  '! ps -axo command= | grep -E "[v]fkit|[g]vproxy|[v]mnet-helper" | grep -q "$PROJECT\|vagrant-vz-gv\|vagrant-vz-vmnet"'
 
 echo
 if ((failures == 0)); then echo "PASS"; else echo "FAIL: $failures check(s)"; fi

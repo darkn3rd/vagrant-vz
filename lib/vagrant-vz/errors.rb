@@ -62,6 +62,14 @@ module VagrantPlugins
       class ForwardPortFailed < VZError
         error_key(:forward_port_failed)
       end
+
+      class VmnetHelperNotFound < VZError
+        error_key(:vmnet_helper_not_found)
+      end
+
+      class VmnetHelperStartFailed < VZError
+        error_key(:vmnet_helper_start_failed)
+      end
     end
   end
 end

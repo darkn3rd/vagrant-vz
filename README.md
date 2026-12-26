@@ -8,7 +8,8 @@ Each machine is a vfkit process that boots a raw disk image with EFI. By
 default it joins macOS's built-in NAT network and is reached over SSH at the
 address the macOS DHCP server gave it; with `vz.network = :gvproxy` it uses
 gvproxy's user-space network instead and is reached through forwarded ports,
-as with VirtualBox. Host folders are shared with virtio-fs.
+as with VirtualBox. Machines can also share a private network with fixed
+addresses. Host folders are shared with virtio-fs.
 
 ## Requirements
 
@@ -19,6 +20,8 @@ as with VirtualBox. Host folders are shared with virtio-fs.
   boxes): `brew install qemu`
 - gvproxy, only for `vz.network = :gvproxy`: it comes with Podman,
   `brew install podman` (see [gvproxy](#gvproxy))
+- vmnet-helper and macOS 26 or later, only for `private_network` (see
+  [Private networks](#private-networks))
 
 Both Apple Silicon and Intel Macs are supported. A box must match the Mac's
 architecture (arm64 or amd64), and `vz.rosetta` is rejected on Intel.
@@ -110,6 +113,7 @@ writes to it.
 | `gui`             | `false`      | Open a vfkit window with a display, keyboard and pointer                 |
 | `network`         | `:nat`       | `:nat` (Apple's NAT) or `:gvproxy`; see [Networking](#networking)        |
 | `gvproxy_path`    | `nil`        | gvproxy binary for `:gvproxy`; `nil` searches PATH and Podman's install  |
+| `vmnet_helper_path` | `nil`      | vmnet-helper binary for `private_network`; `nil` looks where Homebrew and its installer put it |
 | `mac_address`     | generated    | MAC address of the network interface                                     |
 | `ip_timeout`      | `180`        | Seconds to wait for the guest to get an address                          |
 | `rosetta`         | `false`      | `true` or a mount tag: share Rosetta with the guest (Apple Silicon); see [Rosetta](#rosetta) |
@@ -123,8 +127,9 @@ filesystem, which cloud-init's `growpart` does on boot in most cloud images.
 
 ## Networking
 
-Each machine has one virtual network card (virtio-net). What it is plugged
-into is chosen with `vz.network`:
+Each machine has a virtual network card (virtio-net) for SSH and the internet,
+plus one for each [private network](#private-networks). What the first is
+plugged into is chosen with `vz.network`:
 
 | | `:nat` (default) | `:gvproxy` |
 | --- | --- | --- |
@@ -135,15 +140,15 @@ into is chosen with `vz.network`:
 | Host reaches the guest | directly at its address, every port | only through forwarded ports on the host |
 | Vagrant's SSH | `<guest-ip>:22` through `/usr/bin/nc` | `127.0.0.1:2222` (or the next free port) |
 | `forwarded_port` | ignored (use `<guest-ip>:<port>`) | supported, with collision detection |
-| Guest reaches another machine | no; macOS isolates the VMs on its NAT | through the host: `192.168.127.254:<the other machine's forwarded port>` |
+| Guest reaches another machine (without a private network) | no; macOS isolates the VMs on its NAT | through the host: `192.168.127.254:<the other machine's forwarded port>` |
 | Guest reaches services on the host | `192.168.64.1:<port>` | `192.168.127.254:<port>` (`host.containers.internal`), the host's own `127.0.0.1` |
 | Needs macOS Local Network permission | yes, for the terminal app | no |
 | Needs root or special entitlements | no | no |
 | Extra software | none | gvproxy (`brew install podman`) |
 
-Neither one needs root. Using vmnet.framework directly, as QEMU does, needs
-root or an entitlement Apple only grants on request, which is why tools such
-as socket_vmnet and vmnet-helper run a privileged helper. vfkit doesn't use
+Neither one needs root. Before macOS 26, using vmnet.framework directly, as
+QEMU does, needs root or an entitlement Apple only grants on request, which is
+why tools such as socket_vmnet run a privileged helper. vfkit doesn't use
 vmnet directly: it asks Virtualization.framework for a NAT attachment, and the
 framework's own Apple-signed service sets up the network. vfkit only needs the
 `com.apple.security.virtualization` entitlement, which any signed binary can
@@ -178,7 +183,8 @@ from iTerm2.
 
 macOS marks each VM's port on `bridge100` as private, so **VMs on Apple's NAT
 can't reach each other**, only the Mac and the internet. For machines that
-need to talk to each other, use `:gvproxy` and forwarded ports (below).
+need to talk to each other, add a [private network](#private-networks), or use
+`:gvproxy` and forwarded ports (below).
 
 ### gvproxy
 
@@ -247,12 +253,51 @@ The network a machine booted with is saved with it, so `vagrant halt` and
 gvproxy also stops when its VM does, including when the guest powers itself
 off, the next time Vagrant looks at the machine.
 
-### Not supported yet
+### Private networks
 
-`private_network` and `public_network`, so there are no fixed guest addresses
-and no network shared between machines. Those need a network both machines
-join, which on macOS means vmnet (for example through vmnet-helper or
-vmnet-broker).
+Give machines a `private_network` with a fixed address to put them on a subnet
+together:
+
+```ruby
+config.vm.define "web" do |web|
+  web.vm.network "private_network", ip: "192.168.56.11"
+end
+config.vm.define "db" do |db|
+  db.vm.network "private_network", ip: "192.168.56.12"
+end
+```
+
+Every machine that names the same subnet can reach the others, and so can the
+Mac, which takes the first address (`192.168.56.1`). This works across
+projects, and with either `vz.network`. Each private network is an extra
+network card with no route to the internet; the first card still provides that,
+and SSH.
+
+It needs [vmnet-helper](https://github.com/nirs/vmnet-helper), which runs
+without root on macOS 26:
+
+```bash
+brew tap nirs/vmnet-helper
+brew trust nirs/vmnet-helper
+brew install vmnet-helper
+```
+
+The plugin starts one vmnet-helper per private network of each machine, and
+stops it with the machine. macOS creates the network with the first and removes
+it with the last.
+
+- The netmask is `255.255.255.0` unless `netmask:` says otherwise. Addresses
+  must be in a private range (`10.0.0.0/8`, `172.16.0.0/12` or
+  `192.168.0.0/16`), and not in `192.168.64.0/24` or `192.168.127.0/24`, which
+  the first card uses.
+- `auto_config: false` attaches the card but leaves its address to you.
+- `type: "dhcp"`, IPv6 addresses and `public_network` aren't supported, and get
+  a warning.
+- VirtualBox also uses `192.168.56.0/24` for its private networks. Don't run
+  machines from both on the same subnet at once.
+- If the Mac can't reach a machine's private address but the machines reach each
+  other, allow your terminal app under System Settings, Privacy & Security,
+  Local Network.
 
 ## Rosetta
 
@@ -313,10 +358,11 @@ Everything about a machine lives in `.vagrant/machines/<name>/vz/`:
 | `console.log`        | Guest serial console                      |
 | `gvproxy.pid`        | pid of the machine's gvproxy (`:gvproxy`) |
 | `gvproxy.log`        | gvproxy output (`:gvproxy`)               |
+| `vmnet0.pid`, `vmnet0.log`, ... | pid and output of the vmnet-helper for each private network |
 | `forwarded_ports.json` | Host ports forwarded last boot (`:gvproxy`); kept while halted |
 
-vfkit's REST API socket, used to query and stop the VM, and gvproxy's two
-sockets are in the per-user temp directory because unix socket paths are
+vfkit's REST API socket, used to query and stop the VM, and the sockets of
+gvproxy and vmnet-helper are in the per-user temp directory because unix socket paths are
 limited to 104 bytes.
 
 ## Troubleshooting
@@ -340,6 +386,7 @@ specific gvproxy.
 | Vagrant and the plugin | Vagrant 2.3 or later; `vagrant-vz` installed, and whether it matches the checkout's version |
 | Tools the provider uses | `qemu-img`; the macOS `nc`, `arp`, `ssh` and `cp`; the DHCP lease file |
 | gvproxy | Optional: found where the provider looks for it, else a warning (only `vz.network = :gvproxy` needs it) |
+| vmnet-helper | Optional: found where the provider looks for it, else a warning (only `private_network` needs it) |
 | Boxes | Downloaded `vz` and `libvirt` boxes for this Mac's architecture |
 | Running VMs | Each vfkit process the provider started, and its project; flags VMs Vagrant isn't tracking, or whose project folder is gone, with the `kill` command to stop them |
 
@@ -353,7 +400,7 @@ When a VM fails to start, look at `vfkit.log` and `console.log` in its machine f
 | `make test` | `mise run test` | Run the unit tests |
 | `make smoke-libvirt` | `mise run smoke-libvirt` | Boot a libvirt box with the installed plugin |
 | `make smoke-raw` | `mise run smoke-raw` | Boot a native `vz` box with the installed plugin |
-| `make smoke-network` | `mise run smoke-network` | Boot two machines with gvproxy, then one with Apple's NAT, using this checkout |
+| `make smoke-network` | `mise run smoke-network` | Boot two machines with gvproxy, then with Apple's NAT, using this checkout |
 | `make build` | `mise run build` | Build `pkg/vagrant-vz-<version>.gem` |
 | `make install` | `mise run install` | Build the gem and install it into Vagrant |
 | `make uninstall` | `mise run uninstall` | Remove the plugin from Vagrant |
@@ -368,7 +415,7 @@ lease parsing, disk format detection and conversion, the vfkit command line,
 forwarded ports, and the network backends and the driver's lifecycle: gvproxy
 against a fake gvproxy (`test/fixtures/fake-gvproxy`) that opens the same
 sockets and answers the same API calls, including each way starting it can
-fail, and what the driver cleans up when the VM stops or fails to start.
+fail, private networks against a fake vmnet-helper, and what the driver cleans up when the VM stops or fails to start.
 
 The two smoke tests boot a real VM, one for each way the plugin imports a
 disk. `make smoke-libvirt` boots a libvirt-format box, whose qcow2 disk is
@@ -390,8 +437,9 @@ internet. With gvproxy it boots two machines and checks their separate SSH
 ports, a forwarded port from the host and from the other machine, that a
 taken host port stops `vagrant up`, that a machine keeps its SSH port across
 halt and up, and that halting stops gvproxy, even after `vz.network` changes.
-Then it boots one machine on Apple's NAT and checks SSH and the forwarded-port
-warning. Run it from a terminal app allowed under Local Network.
+Then it boots them on Apple's NAT and checks SSH and the forwarded-port
+warning. Both times it checks that the machines and the Mac reach each other
+on a private network, which needs vmnet-helper. Run it from a terminal app allowed under Local Network.
 
 ## Releasing
 

@@ -26,6 +26,9 @@ module VagrantPlugins
       # on PATH. When nil, gvproxy is looked for on PATH and then where
       # Podman installs it (see Network::Gvproxy::KNOWN_PATHS).
       attr_accessor :gvproxy_path
+      # vmnet-helper binary, for private networks. When nil it is looked for
+      # in VmnetHelper::KNOWN_PATHS.
+      attr_accessor :vmnet_helper_path
       # Fixed MAC address for the NAT interface; generated when nil.
       attr_accessor :mac_address
       # Path or name of the vfkit binary.
@@ -46,6 +49,7 @@ module VagrantPlugins
         @rosetta_install = UNSET_VALUE
         @network         = UNSET_VALUE
         @gvproxy_path    = UNSET_VALUE
+        @vmnet_helper_path = UNSET_VALUE
         @mac_address     = UNSET_VALUE
         @vfkit_path      = UNSET_VALUE
         @qemu_img_path   = UNSET_VALUE
@@ -64,6 +68,7 @@ module VagrantPlugins
         @network         = :nat if @network == UNSET_VALUE
         @network         = @network.to_sym if @network.is_a?(String)
         @gvproxy_path    = nil if @gvproxy_path == UNSET_VALUE
+        @vmnet_helper_path = nil if @vmnet_helper_path == UNSET_VALUE
         @mac_address     = nil if @mac_address == UNSET_VALUE
         @vfkit_path      = "vfkit" if @vfkit_path == UNSET_VALUE
         @qemu_img_path   = "qemu-img" if @qemu_img_path == UNSET_VALUE

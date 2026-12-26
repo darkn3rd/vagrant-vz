@@ -31,7 +31,7 @@ Vagrant.configure("2") do |config|
     #       directly at that address on any port; forwarded_port lines are
     #       ignored. SSH goes through /usr/bin/nc, and the terminal app needs
     #       macOS Local Network permission. VMs on this network can't reach
-    #       each other.
+    #       each other without a private_network (below).
     #
     # :gvproxy  gvproxy's user-space network, one private 192.168.127.0/24
     #       per machine. The guest is reached only through forwarded ports on
@@ -47,6 +47,10 @@ Vagrant.configure("2") do |config|
     # podman and the podman.io installer put it.
     vz.gvproxy_path = nil
     # vz.gvproxy_path = "/path/to/gvproxy-darwin"
+
+    # vmnet-helper binary for private networks. nil looks where Homebrew and
+    # its own installer put it.
+    vz.vmnet_helper_path = nil
 
     # MAC address of the network card. nil generates one when the machine is
     # created and keeps it; set one to make the guest's DHCP lease stable.
@@ -97,10 +101,19 @@ Vagrant.configure("2") do |config|
   # config.ssh.guest_port = 22
   # config.vm.usable_port_range = 2200..2250
 
+  # --- Private networks -----------------------------------------------------------
+  #
+  # A subnet shared with other machines and the Mac, with either vz.network.
+  # Needs vmnet-helper and macOS 26 or later.
+  #
+  # config.vm.network "private_network", ip: "192.168.56.10"
+  # config.vm.network "private_network", ip: "10.0.5.10", netmask: "255.255.0.0"
+
   # --- Several machines -----------------------------------------------------------
   #
-  # With :gvproxy each machine gets its own network and SSH port. One
-  # machine reaches another through the other's forwarded port on the Mac:
+  # Give them private_network addresses on one subnet to reach each other
+  # directly. Without that, with :gvproxy, one machine reaches another through
+  # the other's forwarded port on the Mac:
   #
   # config.vm.define "db" do |db|
   #   db.vm.network "forwarded_port", guest: 5432, host: 15432, host_ip: "127.0.0.1"

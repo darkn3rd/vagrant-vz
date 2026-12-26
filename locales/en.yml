@@ -21,6 +21,10 @@ en:
       Forwarded ports other than SSH are ignored with Apple's NAT (vz.network
       = :nat): the host reaches the guest directly at %{ip}. Use %{ip}:<port>,
       or set vz.network = :gvproxy to forward ports from the host.
+    networks_ignored: |-
+      The vz provider supports forwarded_port, and private_network with a
+      fixed IPv4 address (`ip:`). Ignoring: %{types}.
+    configuring_networks: "Configuring private networks..."
 
     states:
       short_not_created: "not created"
@@ -115,3 +119,23 @@ en:
         The VM (MAC %{mac}) did not get an address from gvproxy's DHCP server
         within %{timeout}s. Check that the guest runs DHCP on its network
         interface. The serial console output is in %{console}.
+      vmnet_helper_not_found: |-
+        The private network address %{ip} needs vmnet-helper, which was not
+        found. Looked for:
+
+        %{searched}
+
+        Install it with
+
+          brew tap nirs/vmnet-helper
+          brew trust nirs/vmnet-helper
+          brew install vmnet-helper
+
+        If you have it somewhere else, set `vz.vmnet_helper_path` to it.
+      vmnet_helper_start_failed: |-
+        vmnet-helper could not set up the private network for %{ip}. Another
+        program, such as VirtualBox, may be using the same subnet, or macOS may
+        be older than 26, which vmnet-helper needs to run without root. Its
+        output:
+
+        %{log}

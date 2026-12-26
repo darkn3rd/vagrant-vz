@@ -1,0 +1,16 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Stands in for vmnet-helper: opens its socket and waits.
+# FAKE_VMNET_HELPER_MODE "exit" fails at once.
+
+require "socket"
+
+if ENV["FAKE_VMNET_HELPER_MODE"] == "exit"
+  warn "fake vmnet-helper: subnet in use"
+  exit 1
+end
+
+Signal.trap("TERM") { exit 0 }
+Socket.new(:UNIX, :DGRAM).bind(Socket.sockaddr_un(ARGV[ARGV.index("--socket") + 1]))
+sleep

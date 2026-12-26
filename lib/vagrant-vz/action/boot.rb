@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../private_network"
 require_relative "../vfkit_command"
 
 module VagrantPlugins
@@ -22,7 +23,8 @@ module VagrantPlugins
 
           shares = virtiofs_shares(machine)
           machine.ui.info(I18n.t("vagrant_vz.booting", cpus: config.cpus, memory: config.memory))
-          machine.provider.driver.start(config, shares: shares)
+          networks, = PrivateNetwork.from_config(machine.config.vm.networks)
+          machine.provider.driver.start(config, shares: shares, private_networks: networks)
 
           @app.call(env)
         end

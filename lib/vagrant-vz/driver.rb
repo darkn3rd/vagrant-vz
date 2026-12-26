@@ -11,8 +11,10 @@ require "digest"
 require_relative "dhcp_leases"
 require_relative "forwarded_ports"
 require_relative "network"
+require_relative "private_network"
 require_relative "unix_http"
 require_relative "vfkit_command"
+require_relative "vmnet_helper"
 
 module VagrantPlugins
   module VZ
@@ -25,6 +27,7 @@ module VagrantPlugins
     #   ip                   guest address found for the current boot
     #   vfkit.pid            pid of the running vfkit process
     #   vfkit.log            vfkit's own output
+    #   vmnet0.pid, .log ... the vmnet-helper of each private network
     #   console.log          guest serial console
     #
     # The REST socket lives in the per-user temp dir instead, because unix
@@ -158,12 +161,16 @@ module VagrantPlugins
 
       # -- lifecycle -----------------------------------------------------------
 
-      def start(config, shares: [])
-        # A helper left by the previous boot, possibly of another backend.
-        active_network(config).stop
+      # private_networks: PrivateNetworks, in the order of their cards.
+      def start(config, shares: [], private_networks: [])
+        # Helpers left by the previous boot, possibly of another backend.
+        stop_network_helpers(active_network(config))
         net = network(config)
         Network.save(@data_dir, net.name)
         net.start
+        helpers = private_networks.each_with_index.map do |private_network, index|
+          VmnetHelper.new(@data_dir, index).tap { |helper| helper.start(private_network, config.vmnet_helper_path) }
+        end
 
         cmd = VfkitCommand.build(
           vfkit:           config.vfkit_path,
@@ -173,6 +180,7 @@ module VagrantPlugins
           disks:           disks,
           mac:             mac_address,
           net_device:      net.vfkit_device(mac_address),
+          private_nics:    private_nics(helpers),
           rest_socket:     socket_path,
           console_log:     console_log_path,
           shares:          shares,
@@ -199,13 +207,13 @@ module VagrantPlugins
         wait_until_started(pid)
         pid
       rescue VfkitCommand::NoBootDisk
-        net&.stop
+        stop_network_helpers(net)
         raise Errors::MachineDiskMissing, path: disk_path(0).to_s
       rescue Errno::ENOENT
-        net&.stop
+        stop_network_helpers(net)
         raise Errors::VfkitNotFound, path: config.vfkit_path
       rescue StandardError
-        net&.stop
+        stop_network_helpers(net)
         raise
       end
 
@@ -238,6 +246,7 @@ module VagrantPlugins
         active_network.destroy
         ForwardedPorts.delete(@data_dir)
         disks.each { |d| FileUtils.rm_f(d) }
+        Dir.glob(@data_dir.join("vmnet*.log").to_s).each { |log| FileUtils.rm_f(log) }
         [efi_store_path, mac_path, ip_path, log_path, console_log_path, network_path].each { |p| FileUtils.rm_f(p) }
       end
 
@@ -248,6 +257,23 @@ module VagrantPlugins
       end
 
       private
+
+      def private_nics(helpers)
+        helpers.each_with_index.map do |helper, index|
+          { socket: helper.socket_path, mac: PrivateNetwork.mac_address(@data_dir, index) }
+        end
+      end
+
+      # After a start that failed; net is nil if it failed before that.
+      def stop_network_helpers(net)
+        net&.stop
+        stop_vmnet_helpers
+      end
+
+      # Cheap when the machine has none: it only looks for pid files.
+      def stop_vmnet_helpers
+        VmnetHelper.started(@data_dir).each(&:stop)
+      end
 
       def wait_until_started(pid)
         deadline = Time.now + START_TIMEOUT
@@ -306,6 +332,7 @@ module VagrantPlugins
       end
 
       def cleanup_runtime_files
+        stop_vmnet_helpers
         FileUtils.rm_f(pid_path)
         FileUtils.rm_f(socket_path)
         FileUtils.rm_f(ip_path)
